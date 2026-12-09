@@ -537,27 +537,53 @@ interface Frame {
   model: DeviceModel;
 }
 
-function deviceFrame(ctx: Ctx, x: number, y: number, w: number, h: number, model: DeviceModel, theme: Theme, shadow: number): Frame {
+/** Filled pill / circle helpers used for island, lens, earpiece, buttons. */
+function pill(ctx: Ctx, x: number, y: number, w: number, h: number, color: string) {
+  ctx.fillStyle = color;
+  roundRect(ctx, x, y, w, h, Math.min(w, h) / 2);
+  ctx.fill();
+}
+function circle(ctx: Ctx, x: number, y: number, r: number, color: string) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Draw one physical device body (distinct silhouette per model). */
+function deviceFrame(ctx: Ctx, x: number, y: number, w: number, h: number, model: DeviceModel, shadow: number): Frame {
   const bezel = w * model.bezel;
   const sx = x + bezel, sy = y + bezel;
   const sw = w - bezel * 2, sh = h - bezel * 2;
   const corner = sw * model.corner;
 
-  // Shadow/glow
+  // Outer drop shadow
   ctx.save();
-  ctx.shadowColor = "rgba(0,0,0,0.45)";
+  ctx.shadowColor = "rgba(0,0,0,0.5)";
   ctx.shadowBlur = shadow * 1.2;
-  ctx.shadowOffsetY = shadow * 0.25;
-  ctx.fillStyle = theme.palette.frameColor;
-  roundRect(ctx, x, y, w, h, corner + bezel * 0.8);
+  ctx.shadowOffsetY = shadow * 0.3;
+  ctx.fillStyle = model.bodyColor;
+  roundRect(ctx, x, y, w, h, corner);
   ctx.fill();
   ctx.restore();
 
-  // Bezel ring (subtle inner line)
-  ctx.strokeStyle = "rgba(255,255,255,0.08)";
-  ctx.lineWidth = Math.max(1, w * 0.002);
-  roundRect(ctx, x + w * 0.004, y + w * 0.004, w - w * 0.008, h - w * 0.008, corner + bezel * 0.6);
+  // Subtle bezel ring inside the body
+  ctx.strokeStyle = "rgba(255,255,255,0.06)";
+  ctx.lineWidth = Math.max(1, w * 0.0015);
+  roundRect(ctx, x + w * 0.003, y + w * 0.003, w - w * 0.006, h - w * 0.006, corner * 0.95);
   ctx.stroke();
+
+  // Side buttons (iPhone: mute + 2 volume left, power right; iPad: volume + power)
+  if (model.sideButtons) {
+    const bw = w * 0.012;
+    const bx = model.bodyColor === "#242424" ? x - bw : x - bw * 0.9;
+    // Left stack (mute / volume)
+    pill(ctx, bx, y + h * 0.195, bw, h * 0.038, "rgba(0,0,0,0.35)");
+    pill(ctx, bx, y + h * 0.265, bw, h * 0.075, "rgba(0,0,0,0.35)");
+    pill(ctx, bx, y + h * 0.365, bw, h * 0.072, "rgba(0,0,0,0.35)");
+    // Right power button (longer)
+    pill(ctx, x + w - bw * 1.05, y + h * 0.30, bw * 1.15, h * 0.115, "rgba(0,0,0,0.35)");
+  }
 
   return { outer: { x, y, w, h }, screen: { x: sx, y: sy, w: sw, h: sh }, model };
 }
@@ -579,7 +605,6 @@ function drawScreenContent(
   ctx.fillRect(x, y, w, h);
 
   if (img) {
-    // cover-fit
     const scale = Math.max(w / img.width, h / img.height) * zoom;
     const dw = img.width * scale, dh = img.height * scale;
     const dx = x + (w - dw) / 2;
@@ -589,42 +614,91 @@ function drawScreenContent(
   ctx.restore();
 }
 
+/** Draw the top-of-screen cutout: Dynamic Island / punch-hole / classic notch. */
 function drawNotch(ctx: Ctx, frame: Frame, _theme?: Theme) {
-  const { x, y, w } = frame.screen;
+  const { x, y, w, h } = frame.screen;
   const m = frame.model;
+
   if (m.notch === "dynamic-island") {
-    const nw = w * m.notchWidth;
-    const hh = w * 0.032;
-    const cx = x + w / 2 - nw / 2, cy = y + hh * 0.35;
-    ctx.fillStyle = "#000";
-    roundRect(ctx, cx, cy, nw, hh, hh / 2);
-    ctx.fill();
+    // Earpiece speaker slit above the island
+    const ew = w * m.earpieceW, eh = w * m.earpieceH;
+    pill(ctx, x + w / 2 - ew / 2, y + h * m.islandTop - h * 0.018, ew, eh, "#000");
+
+    // Dynamic Island pill
+    const iw = w * m.islandW, ih = w * m.islandH;
+    const ix = x + w / 2 - iw / 2, iy = y + h * m.islandTop;
+    pill(ctx, ix, iy, iw, ih, "#000");
+
+    // Camera / Face-ID lens dot (right side of island, ~85% across, ~50% down)
+    circle(ctx, ix + iw * 0.845, iy + ih * 0.5, iw * 0.085, "#111");
+
+    // Proximity / sensor dots (left side of island)
+    circle(ctx, ix + iw * 0.16, iy + ih * 0.5, iw * 0.04, "#0a0a0a");
+    circle(ctx, ix + iw * 0.22, iy + ih * 0.62, iw * 0.03, "#0a0a0a");
   } else if (m.notch === "punch-hole") {
-    const r = w * m.notchWidth / 2;
+    // Centered punch-hole camera at top
+    const r = w * 0.018;
+    circle(ctx, x + w / 2, y + h * 0.022 + r, r, "#000");
+  } else if (m.notch === "notch") {
+    // Classic Face ID notch (iPhone 16 / Face ID era): wide top cutout
+    const nw = w * 0.36, nh = h * 0.055;
+    const cx = x + w / 2 - nw / 2, cy = y;
     ctx.fillStyle = "#000";
-    dot(ctx, x + w / 2, y + frame.screen.h * 0.016 + r, r);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + nh);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx + nw, cy);
+    ctx.lineTo(cx + nw, cy + nh);
+    // rounded bottom corners of notch
+    ctx.arcTo(cx + nw * 0.72, cy + nh, cx + w / 2, cy + nh + nh * 0.35, nw * 0.18);
+    ctx.arcTo(cx + w / 2 * 0.28, cy + nh, cx, cy + nh, nw * 0.18);
+    ctx.closePath();
+    ctx.fill();
+    // Earpiece inside notch
+    const ew = w * m.earpieceW, eh = w * m.earpieceH;
+    pill(ctx, x + w / 2 - ew / 2, cy + nh * 0.22, ew, eh, "#000");
+  }
+
+  // Home indicator pill at bottom (iOS gesture bar / Android nav pill)
+  if (m.homeIndicator && m.platform === "ios") {
+    const hw = w * 0.28, hh = h * 0.009;
+    pill(ctx, x + w / 2 - hw / 2, y + h - h * 0.034, hw, hh, "#444");
+  } else if (m.homeIndicator && m.platform === "android") {
+    const hw = w * 0.16, hh = h * 0.006;
+    pill(ctx, x + w / 2 - hw / 2, y + h - h * 0.026, hw, hh, "#333");
   }
 }
 
 function drawMacFrame(ctx: Ctx, x: number, y: number, w: number, h: number, _theme: Theme, shadow: number): Frame {
-  // Screen
+  // Screen body (dark space gray)
   ctx.save();
   ctx.shadowColor = "rgba(0,0,0,0.5)";
   ctx.shadowBlur = shadow;
   ctx.shadowOffsetY = shadow * 0.3;
   ctx.fillStyle = "#1a1a1c";
-  roundRect(ctx, x, y, w, h * 0.92, w * 0.012);
+  roundRect(ctx, x, y, w, h * 0.90, w * 0.012);
   ctx.fill();
   ctx.restore();
 
-  const screen = { x: x + w * 0.012, y: y + h * 0.013, w: w - w * 0.024, h: h * 0.89 - h * 0.013 };
-  // Base
+  const screen = { x: x + w * 0.012, y: y + h * 0.012, w: w - w * 0.024, h: h * 0.86 - h * 0.012 };
+
+  // Base / keyboard deck
   ctx.fillStyle = "#c8c9ce";
-  roundRect(ctx, x - w * 0.03, y + h * 0.92, w * 1.06, h * 0.035, w * 0.008);
+  roundRect(ctx, x - w * 0.03, y + h * 0.90, w * 1.06, h * 0.035, w * 0.008);
   ctx.fill();
-  // Notch cutout in base
-  ctx.fillStyle = "#a9aab0";
-  roundRect(ctx, x + w * 0.42, y + h * 0.92, w * 0.16, h * 0.016, w * 0.004);
+
+  // MacBook notch at top center of screen
+  const nw = w * 0.12, nh = h * 0.024;
+  const cx = x + w / 2 - nw / 2;
+  ctx.fillStyle = "#000";
+  ctx.beginPath();
+  ctx.moveTo(cx, screen.y + nh);
+  ctx.lineTo(cx, screen.y);
+  ctx.lineTo(cx + nw, screen.y);
+  ctx.lineTo(cx + nw, screen.y + nh);
+  ctx.arcTo(cx + nw * 0.6, screen.y + nh, cx + w / 2, screen.y + nh + nh * 0.3, nw * 0.12);
+  ctx.arcTo(cx + nw * 0.4, screen.y + nh, cx, screen.y + nh, nw * 0.12);
+  ctx.closePath();
   ctx.fill();
 
   return { outer: { x, y, w, h }, screen, model: getDevice("macbook") };
@@ -948,7 +1022,7 @@ function drawDevice(
     drawScreenContent(ctx, { outer: { x: dx, y: dy, w: dw, h: dh }, screen: { x: dx, y: dy, w: dw, h: dh }, model }, img, opts.slide.device.zoom, opts.slide.device.offsetY);
     ctx.restore();
   } else {
-    const f = deviceFrame(ctx, dx, dy, dw, dh, model, opts.theme, (dw / 1000) * model.shadowPx);
+    const f = deviceFrame(ctx, dx, dy, dw, dh, model, (dw / 1000) * model.shadowPx);
     drawScreenContent(ctx, f, img, opts.slide.device.zoom, opts.slide.device.offsetY);
     drawNotch(ctx, f, opts.theme);
   }
