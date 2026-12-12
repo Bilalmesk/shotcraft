@@ -115,6 +115,7 @@ const INK_FIXES: Record<string, { eyebrow?: string; subhead?: string }> = {
   'ember': { eyebrow: '#ffd2a8', subhead: '#f5e5e2' },
   'japandi-quiet': { subhead: '#535047' },
   'lavender-haze': { eyebrow: '#4c3a84', subhead: '#47435e' },
+  'midnight-pro': { subhead: '#a3abc4' },
   'matcha': { subhead: '#4e5a4a' },
   'mint-fresh': { subhead: '#37554f' },
   'neon-athletic': { subhead: '#d3d7d5' },
