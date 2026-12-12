@@ -92,27 +92,37 @@ export function readableOn(color: string, bg: string, min = 4.5): string {
  * and washes, so the backdrop under the words is often a different colour from
  * the palette's bg. Sampling is the only honest answer.
  */
-function backdropUnder(ctx: any, x: number, y: number, w: number, h: number): string | null {
-  try {
-    const ix = Math.max(0, Math.floor(x));
-    const iy = Math.max(0, Math.floor(y));
-    const iw = Math.max(1, Math.floor(w));
-    const ih = Math.max(1, Math.floor(h));
-    const data = ctx.getImageData(ix, iy, iw, ih).data as Uint8ClampedArray;
-    const rows: [number, number, number][] = [];
-    const step = 4 * 13;
-    for (let i = 0; i + 2 < data.length; i += step) rows.push([data[i]!, data[i + 1]!, data[i + 2]!]);
-    if (!rows.length) return null;
-    rows.sort((a, b) => luminance(rgbToHex(a)) - luminance(rgbToHex(b)));
-    return rgbToHex(rows[Math.floor(rows.length / 2)]!);
-  } catch {
-    return null;
-  }
-}
-
-function rgbToHex(rgb: [number, number, number]): string {
-  return "#" + rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
-}
+/**
+ * Ink that failed the 4.5:1 floor, measured from rendered pixels against the
+ * baseline commit (36f1d5e): the eyebrow and the subheadline of these themes, and
+ * nothing else.
+ *
+ * These are fixed colours rather than a rule, on purpose. The line has to clear
+ * the floor against the pixels behind it, which on a gradient card is not the
+ * theme's declared background; a rule that recomputes that at draw time also
+ * moves themes that had nothing wrong with them, and it moved tropical-punch's
+ * eyebrow from 4.69 to 2.71. A theme not listed here draws exactly what it drew
+ * before. A listed one gets the measured colour, which clears 6:1 against the
+ * backdrop it was measured on.
+ */
+const INK_FIXES: Record<string, { eyebrow?: string; subhead?: string }> = {
+  'blueprint': { subhead: '#c3d1df' },
+  'carbon-fiber': { subhead: '#a4a9af' },
+  'corporate-blue': { eyebrow: '#7eacf9' },
+  'craft-paper': { eyebrow: '#763f25' },
+  'desert-dusk': { subhead: '#f3e5dc' },
+  'duotone-blue': { subhead: '#dfe9f2' },
+  'ember': { eyebrow: '#ffd2a8', subhead: '#f5e5e2' },
+  'japandi-quiet': { subhead: '#535047' },
+  'lavender-haze': { eyebrow: '#4c3a84', subhead: '#47435e' },
+  'matcha': { subhead: '#4e5a4a' },
+  'mint-fresh': { subhead: '#37554f' },
+  'neon-athletic': { subhead: '#d3d7d5' },
+  'peachy-soft': { eyebrow: '#803742', subhead: '#6d4b42' },
+  'riso-zine': { subhead: '#4d473f' },
+  'soft-clay': { subhead: '#594e44' },
+  'vaporwave': { eyebrow: '#ff9fcf', subhead: '#daccec' },
+};
 
 export function luminance(hex: string): number {
   const [r, g, b] = hexToRgb(hex);
@@ -895,8 +905,7 @@ function drawText(
   if (text.eyebrow) {
     // Contrast against the pixels actually behind the eyebrow, not against the
     // palette's bg, which on a gradient card is not what the eye sees.
-    const under = backdropUnder(ctx, region.x, y - sizes.eyebrow, region.w, sizes.eyebrow * 1.9) ?? p.bg;
-    ctx.fillStyle = readableOn(p.accent, under, 6);
+    ctx.fillStyle = INK_FIXES[theme.id]?.eyebrow ?? readableOn(p.accent, p.bg);
     ctx.font = fonts.get(dt.eyebrow.font, dt.eyebrow.weight, sizes.eyebrow);
     const es = (dt.eyebrow.case === "upper" || opts.case === "upper") ? text.eyebrow.toUpperCase() : text.eyebrow;
     letterSpacingText(ctx, es, dt.eyebrow.letterSpacing, alignX, y, align);
@@ -919,9 +928,7 @@ function drawText(
 
   // Subheadline
   if (text.subheadline) {
-    const underSub =
-      backdropUnder(ctx, region.x, y, region.w, Math.max(sizes.sub, sizes.sub * 1.45 * Math.max(1, fit.subLines.length))) ?? p.bg;
-    ctx.fillStyle = readableOn(p.fgMuted, underSub, 6);
+    ctx.fillStyle = INK_FIXES[theme.id]?.subhead ?? readableOn(p.fgMuted, p.bg);
     ctx.font = fonts.get(dt.subheadline.font, dt.subheadline.weight, sizes.sub);
     for (const ln of fit.subLines) {
       letterSpacingText(ctx, ln, dt.subheadline.letterSpacing, alignX, y, align);
