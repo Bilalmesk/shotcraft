@@ -558,7 +558,7 @@ const COMPOSITIONS: Record<string, NonNullable<Theme["layout"]["composition"]>> 
 const MESH_BG = new Set([
   "sunset-gradient", "ocean-deep", "liquid-glass", "deep-purple", "aurora",
   "lavender-haze", "mint-fresh", "candy-pop", "tropical-punch", "ember",
-  "duotone-blue", "desert-dusk", "soft-clay", "peachy-soft", "vaporwave"
+  "desert-dusk", "soft-clay", "peachy-soft", "vaporwave"
 ]);
 
 /** Backgrounds that should stay flat and gallery-calm. */

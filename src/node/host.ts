@@ -150,22 +150,40 @@ function trimSystemBar(img: Image): ScreenshotImage {
   if (strip < h * 0.015 || strip > h * 0.14) return canvas as unknown as ScreenshotImage;
   // The same capture carries the phone's status bar along the top. The frame
   // draws its own status area, so that band goes too.
+  // The band is found by its content, not by a fixed height: a strip with a
+  // small cluster of bright glyphs (clock on the left, signal and battery on
+  // the right) that ends in clean rows. A light-theme capture is the mirror
+  // image, dark glyphs on a light strip.
   let top = 0;
   {
-    const countsTop = new Map<string, { n: number; c: number[] }>();
-    for (let x = 0; x < w; x += 2) {
-      const i = at(x, 0);
-      const key = `${data[i]},${data[i + 1]},${data[i + 2]}`;
-      const e = countsTop.get(key) ?? { n: 0, c: [data[i]!, data[i + 1]!, data[i + 2]!] };
-      e.n++; countsTop.set(key, e);
+    const lum = (i: number) => data[i]! * 0.299 + data[i + 1]! * 0.587 + data[i + 2]! * 0.114;
+    const rowLum = (y: number) => {
+      let sum = 0, n = 0;
+      for (let x = 0; x < w; x += 4) { sum += lum(at(x, y)); n++; }
+      return sum / n;
+    };
+    const dark = rowLum(0) < 110;
+    const glyphFrac = (y: number) => {
+      let hits = 0;
+      for (let x = 0; x < w; x += 2) {
+        const l = lum(at(x, y));
+        if (dark ? l > 140 : l < 70) hits++;
+      }
+      return hits / (w / 2);
+    };
+    const limit = Math.floor(h * 0.09);
+    let lastGlyphRow = -1, seenGlyph = false, blankRun = 0;
+    for (let y = 0; y < limit; y++) {
+      const g = glyphFrac(y);
+      if (g > 0.008 && g < 0.35) { seenGlyph = true; lastGlyphRow = y; blankRun = 0; }
+      else if (seenGlyph) {
+        blankRun++;
+        if (blankRun >= 4) break;
+      }
     }
-    let refTop = [0, 0, 0], bestTop = -1;
-    for (const e of countsTop.values()) if (e.n > bestTop) { bestTop = e.n; refTop = e.c; }
-    let start = 0;
-    for (let y = 0; y < h * 0.08; y++) {
-      if (rowUniform(y, refTop)) start = y + 1; else break;
+    if (seenGlyph && lastGlyphRow > 0 && lastGlyphRow < h * 0.06) {
+      top = Math.min(limit, lastGlyphRow + Math.max(2, Math.round(h * 0.004)));
     }
-    if (start > h * 0.015 && start < h * 0.08) top = start;
   }
   const out = createCanvas(w, cut - top);
   out.getContext("2d").drawImage(canvas as never, 0, -top);
