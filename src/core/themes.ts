@@ -1,7 +1,7 @@
 import type { Theme, ThemeVibe, ThemePalette } from "./types.js";
 
 /**
- * ShotCraft theme catalog — 32 hand-tuned store screenshot themes.
+ * ShotCraft theme catalog — 39 hand-tuned store screenshot themes.
  *
  * Each theme is parametric: palette + typography + layout defaults +
  * decorations. The renderer composes them, so a theme is pure data —
@@ -505,13 +505,83 @@ const desert = T(
   "upper"
 );
 
+/**
+ * Composition curation.
+ *
+ * The same engine can frame a device six ways; each theme picks the frame
+ * that suits its voice. Minimal themes breathe, editorial themes set type,
+ * hero themes push the device into the canvas edge, overlays float a caption.
+ */
+const COMPOSITIONS: Record<string, NonNullable<Theme["layout"]["composition"]>> = {
+  "aurora-clean": "minimal",
+  "paper-edit": "editorial",
+  "swiss-grid": "editorial",
+  "japandi-quiet": "minimal",
+  "blueprint": "split",
+  "gallery-dark": "minimal",
+  "midnight-pro": "hero",
+  "terminal-green": "overlay",
+  "neon-athletic": "hero",
+  "vaporwave": "hero",
+  "carbon-fiber": "split",
+  "liquid-glass": "overlay",
+  "obsidian-ink": "minimal",
+  "deep-purple": "hero",
+  "sunset-gradient": "hero",
+  "ocean-deep": "overlay",
+  "candy-pop": "hero",
+  "mint-fresh": "minimal",
+  "peachy-soft": "editorial",
+  "lavender-haze": "overlay",
+  "tropical-punch": "hero",
+  "ember": "hero",
+  "magazine-cover": "editorial",
+  "after-hours": "editorial",
+  "riso-zine": "editorial",
+  "vintage-travel": "split",
+  "poster-bold": "hero",
+  "bento-grid": "split",
+  "big-balance": "split",
+  "corporate-blue": "split",
+  "soft-clay": "minimal",
+  "toybox-primary": "hero",
+  "grid-tech": "split",
+  "craft-paper": "editorial",
+  "duotone-blue": "hero",
+  "matcha": "minimal",
+  "royal": "editorial",
+  "aurora": "overlay",
+  "desert-dusk": "hero"
+};
+
+/** Backgrounds that read better as a soft multi-point mesh than a linear ramp. */
+const MESH_BG = new Set([
+  "sunset-gradient", "ocean-deep", "liquid-glass", "deep-purple", "aurora",
+  "lavender-haze", "mint-fresh", "candy-pop", "tropical-punch", "ember",
+  "duotone-blue", "desert-dusk", "soft-clay", "peachy-soft", "vaporwave"
+]);
+
+/** Backgrounds that should stay flat and gallery-calm. */
+const SOLID_BG = new Set([
+  "aurora-clean", "swiss-grid", "gallery-dark", "poster-bold", "obsidian-ink",
+  "carbon-fiber", "after-hours", "terminal-green", "midnight-pro", "blueprint"
+]);
+
 export const THEMES: Theme[] = [
   minimalLight, paper, swiss, japandi, blueprint, galleryDark,
   midnight, matrix, neonNight, vaporwave, carbon, glassmorphism, obsidian, deepPurple,
   sunset, ocean, candyPop, mint, peachy, lavender, tropical, ember,
   magazine, editorialDark, riso, vintageTravel, swissPoster, bento, bigType,
   corporateBlue, softClay, toybox, gridTech, craft, duotone, matcha, royal, aurora, desert
-];
+].map((t): Theme => {
+  const kind = MESH_BG.has(t.id) ? "mesh" : SOLID_BG.has(t.id) ? "solid" : t.background.kind;
+  return {
+    ...t,
+    layout: { ...t.layout, composition: COMPOSITIONS[t.id] ?? "split" },
+    background: kind === t.background.kind ? t.background : { ...t.background, kind },
+    decorations: t.decorations.includes("studio-light") ? t.decorations : [...t.decorations, "studio-light"]
+  };
+});
 
 export const THEMES_BY_ID: Record<string, Theme> = Object.fromEntries(
   THEMES.map((t) => [t.id, t])

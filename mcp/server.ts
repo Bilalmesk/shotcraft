@@ -28,6 +28,8 @@ registerFonts();
 const deviceStyleEnum = z.enum(["iphone", "android", "ipad", "mac", "frameless"]);
 
 const layoutSchema = z.object({
+  composition: z.enum(["split", "hero", "editorial", "store", "overlay", "minimal"]).optional()
+    .describe("Frame composition: split (text above device), hero (stage-lit device), editorial (text column), store (App Store chrome), overlay (floating card), minimal"),
   textPlacement: z.enum(["top", "bottom", "left", "right", "center-overlay", "behind"]).optional(),
   deviceAlign: z.number().min(-1).max(1).optional().describe("Horizontal device alignment: -1 left, 0 center, 1 right"),
   deviceScale: z.number().min(0.4).max(1).optional().describe("Device size as a fraction of available space"),
@@ -36,6 +38,7 @@ const layoutSchema = z.object({
 
 const deviceSchema = z.object({
   style: deviceStyleEnum.optional(),
+  model: z.string().optional().describe("Exact device id from list_devices, e.g. iphone-16-pro-max, iphone-se, pixel-9-pro, galaxy-s25"),
   zoom: z.number().min(1).max(2.5).optional().describe("Screenshot zoom inside the device"),
   offsetY: z.number().min(-1).max(1).optional(),
   shadow: z.number().min(0).max(2).optional()
@@ -74,6 +77,7 @@ function buildSlide(input: z.infer<typeof slideSchema>, theme: Theme, index: num
     background: { ...theme.background, ...(input.background ?? {}) } as Slide["background"],
     device: { style: "iphone", shadow: 1, zoom: 1, offsetY: 0, ...(input.device ?? {}) },
     layout: {
+      composition: layoutMerge.composition,
       textPlacement: layoutMerge.textPlacement ?? "top",
       deviceAlign: layoutMerge.deviceAlign ?? 0,
       deviceScale: layoutMerge.deviceScale ?? 0.9,

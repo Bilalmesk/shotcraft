@@ -17,7 +17,7 @@ public/fonts/    # self-hosted OLF fonts
 ## Key invariants
 
 - `src/core/renderer.ts` is **isomorphic**: the browser editor, the CLI and the MCP server all call into it. Never add DOM APIs here — host injects the image loader and font mapper.
-- Theme changes are pure data in `src/core/themes.ts` (32 themes). A theme is palette + typography + layout defaults + decoration names; the renderer composes.
+- Theme changes are pure data in `src/core/themes.ts` (39 themes). A theme is palette + typography + layout defaults + decoration names; the renderer composes.
 - Store sizes come from verified specs (`src/core/specs.ts`) — iPhone 6.9″ 1320×2868 and iPad 13″ 2064×2752 are required by Apple; sizes must match exactly.
 - `public/fonts/` is committed. Fonts load via FontFace (browser) / GlobalFonts.registerFromPath (Node).
 

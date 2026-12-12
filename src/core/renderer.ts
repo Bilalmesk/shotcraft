@@ -3,6 +3,11 @@
  *
  * Works with any Canvas2D context: browser, @napi-rs/canvas (Node), skia-canvas.
  * No DOM APIs are touched here. Fonts are loaded by the host before render.
+ *
+ * Redesign: every theme is a complete scene (lighting, materials, composition,
+ * typography), not just a color palette. Device frames are drawn with real
+ * silhouette depth per model (Dynamic Island, punch-hole, notch, home button,
+ * side buttons, MacBook keyboard base).
  */
 
 import type {
@@ -36,6 +41,36 @@ export function isDark(hex: string): boolean {
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.5;
 }
 
+export function luminance(hex: string): number {
+  const [r, g, b] = hexToRgb(hex);
+  return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+/* ── dominant color extraction from an image (content-aware theming) ─── */
+
+export async function dominantColor(
+  loader: (src: string) => Promise<{ width: number; height: number; draw: (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) => void }>,
+  src: string
+): Promise<string> {
+  try {
+    const img = await loader(src);
+    const c = document.createElement("canvas");
+    c.width = 64; c.height = 64;
+    const cx = c.getContext("2d")!;
+    img.draw(cx, 0, 0, 64, 64);
+    const data = cx.getImageData(0, 0, 64, 64).data;
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const a = data[i + 3]!;
+      if (a < 128) continue;
+      r += data[i]!; g += data[i + 1]!; b += data[i + 2]!; n++;
+    }
+    if (n === 0) return "#000000";
+    const toHex = (v: number) => Math.round(v / n).toString(16).padStart(2, "0");
+    return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+  } catch { return "#000000"; }
+}
+
 /* ── deterministic pseudo-random (stable exports across runs) ────────── */
 
 function mulberry(seed: number): () => number {
@@ -43,7 +78,7 @@ function mulberry(seed: number): () => number {
   return () => {
     a |= 0; a = (a + 0x6d2b79f5) | 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    t = (t + Math.imul(t ^ (a >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
@@ -90,7 +125,6 @@ export function makeFontMapper(_loaded: Set<string>): FontsIndex {
 
 export type ImageLoader = (src: string) => Promise<{ width: number; height: number; draw: (ctx: Ctx, x: number, y: number, w: number, h: number) => void }>;
 
-/** Browser image loader using the DOM Image API. */
 export function browserImageLoader(): ImageLoader {
   const cache = new Map<string, HTMLImageElement>();
   return async (src) => {
@@ -113,7 +147,673 @@ export function browserImageLoader(): ImageLoader {
   };
 }
 
-/* ── decorations ─────────────────────────────────────────────────────── */
+/* ── canvas primitives ───────────────────────────────────────────────── */
+
+function line(ctx: Ctx, x1: number, y1: number, x2: number, y2: number) {
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+}
+
+function dot(ctx: Ctx, x: number, y: number, r: number) {
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+}
+
+export function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: number) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+/** Filled pill with optional inset border. */
+function pill(ctx: Ctx, x: number, y: number, w: number, h: number, color: string) {
+  ctx.fillStyle = color;
+  roundRect(ctx, x, y, w, h, Math.min(w, h) / 2);
+  ctx.fill();
+}
+
+function circle(ctx: Ctx, x: number, y: number, r: number, color: string | CanvasGradient) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Blobby organic path. */
+function blobPath(ctx: Ctx, cx: number, cy: number, r: number, rnd: () => number) {
+  ctx.beginPath();
+  const pts = 8;
+  const rs: number[] = [];
+  for (let i = 0; i < pts; i++) rs.push(r * (0.7 + rnd() * 0.5));
+  for (let i = 0; i <= pts; i++) {
+    const a = (i / pts) * Math.PI * 2;
+    const rr = rs[i % pts]!;
+    const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
+    if (i === 0) ctx.moveTo(x, y);
+    else {
+      const aPrev = ((i - 1) / pts) * Math.PI * 2;
+      const rPrev = rs[(i - 1) % pts]!;
+      const xPrev = cx + Math.cos(aPrev) * rPrev, yPrev = cy + Math.sin(aPrev) * rPrev;
+      ctx.quadraticCurveTo(xPrev, yPrev, (xPrev + x) / 2, (yPrev + y) / 2);
+    }
+  }
+  ctx.closePath();
+}
+
+/* ── device frame drawing (real silhouettes per model) ───────────────── */
+
+interface Frame {
+  outer: { x: number; y: number; w: number; h: number };
+  screen: { x: number; y: number; w: number; h: number };
+  model: DeviceModel;
+}
+
+type Finish = "glass" | "metal" | "matte" | "glossy";
+
+/** Screen corner radius in px for a model at a given screen width. */
+function screenRadius(model: DeviceModel, screenW: number): number {
+  return screenW * (model.screenCorner ?? model.corner * 0.85);
+}
+
+/** Brushed metal / ceramic rail gradient with light from the top-left. */
+function railGradient(ctx: Ctx, x: number, y: number, w: number, h: number, base: string, finish: Finish): CanvasGradient {
+  const g = ctx.createLinearGradient(x, y, x + w * 0.85, y + h);
+  if (finish === "glass") {
+    g.addColorStop(0, mix(base, "#FFFFFF", 0.55));
+    g.addColorStop(0.18, mix(base, "#FFFFFF", 0.22));
+    g.addColorStop(0.42, base);
+    g.addColorStop(0.70, mix(base, "#000000", 0.28));
+    g.addColorStop(1, mix(base, "#FFFFFF", 0.12));
+  } else if (finish === "metal") {
+    g.addColorStop(0, mix(base, "#FFFFFF", 0.38));
+    g.addColorStop(0.16, mix(base, "#FFFFFF", 0.12));
+    g.addColorStop(0.45, base);
+    g.addColorStop(0.72, mix(base, "#000000", 0.30));
+    g.addColorStop(0.94, mix(base, "#FFFFFF", 0.10));
+    g.addColorStop(1, mix(base, "#000000", 0.18));
+  } else if (finish === "glossy") {
+    g.addColorStop(0, mix(base, "#FFFFFF", 0.62));
+    g.addColorStop(0.24, base);
+    g.addColorStop(0.60, mix(base, "#000000", 0.24));
+    g.addColorStop(1, mix(base, "#FFFFFF", 0.18));
+  } else {
+    g.addColorStop(0, mix(base, "#FFFFFF", 0.14));
+    g.addColorStop(0.55, base);
+    g.addColorStop(1, mix(base, "#000000", 0.16));
+  }
+  return g;
+}
+
+/** Metallic side button that protrudes from the rail. */
+function sideButton(ctx: Ctx, x: number, y: number, w: number, h: number, base: string, dir: "left" | "right") {
+  const g = ctx.createLinearGradient(x, y, x, y + h);
+  g.addColorStop(0, mix(base, "#FFFFFF", 0.34));
+  g.addColorStop(0.5, base);
+  g.addColorStop(1, mix(base, "#000000", 0.32));
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.4)";
+  ctx.shadowBlur = h * 0.5;
+  ctx.shadowOffsetX = dir === "left" ? -h * 0.18 : h * 0.18;
+  ctx.shadowOffsetY = h * 0.12;
+  ctx.fillStyle = g;
+  roundRect(ctx, x, y, w, h, Math.min(w, h) / 2);
+  ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = "rgba(255,255,255,0.22)";
+  ctx.lineWidth = Math.max(0.75, w * 0.08);
+  roundRect(ctx, x + w * 0.22, y + w * 0.22, w * 0.56, h - w * 0.44, Math.min(w, h) / 2);
+  ctx.stroke();
+}
+
+/** Physical buttons per model, honoring which side they live on. */
+function drawSideButtons(ctx: Ctx, x: number, y: number, w: number, h: number, model: DeviceModel, base: string) {
+  if (!model.sideButtons) return;
+  const bw = Math.max(2, w * 0.0125);
+  const left = (cy: number, len: number) => sideButton(ctx, x - bw * 0.42, y + h * cy - h * len * 0.5, bw, h * len, base, "left");
+  const right = (cy: number, len: number) => sideButton(ctx, x + w - bw * 0.58, y + h * cy - h * len * 0.5, bw, h * len, base, "right");
+
+  if (model.volumeSide === "left") {
+    if (model.actionButton) left(0.170, 0.030);
+    left(0.238, 0.056);
+    left(0.310, 0.056);
+  } else {
+    right(0.318, 0.085);
+  }
+
+  if (model.powerSide === "right") {
+    if (model.volumeSide === "right") right(0.240, 0.058);
+    else right(0.292, 0.108);
+  }
+
+  if (model.cameraControl) right(0.530, 0.048);
+}
+
+/** Antenna seams on the metal rail — tiny interruptions near the corners. */
+function drawAntennaBands(ctx: Ctx, x: number, y: number, w: number, h: number, base: string, rim: number) {
+  ctx.save();
+  ctx.strokeStyle = rgba(mix(base, "#FFFFFF", 0.45), 0.42);
+  ctx.lineWidth = Math.max(1, w * 0.0012);
+  for (const cy of [0.095, 0.905]) {
+    line(ctx, x, y + h * cy, x + rim * 1.6, y + h * cy);
+    line(ctx, x + w - rim * 1.6, y + h * cy, x + w, y + h * cy);
+  }
+  ctx.restore();
+}
+
+/** Draw one physical device body with material finish and real depth. */
+function deviceFrame(
+  ctx: Ctx,
+  x: number, y: number, w: number, h: number,
+  model: DeviceModel,
+  finish: Finish = "metal",
+  shadow: number = 40,
+  tint?: string
+): Frame {
+  const base = tint ? mix(model.bodyColor, tint, 0.25) : model.bodyColor;
+  const corner = w * model.corner;
+  const rim = Math.max(1.5, w * 0.0075);
+  const chin = model.chin > 0 ? h * model.chin : 0;
+  const bezel = Math.max(w * model.bezel, rim * 1.15);
+  const sx = x + bezel;
+  const sy = y + (chin > 0 ? chin : bezel);
+  const sw = w - bezel * 2;
+  const sh = h - (chin > 0 ? chin * 2 : bezel * 2);
+
+  // ── body + contact shadow, grounded under the device ──
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.42)";
+  ctx.shadowBlur = shadow * 0.5;
+  ctx.shadowOffsetY = shadow * 0.34;
+  ctx.fillStyle = railGradient(ctx, x, y, w, h, base, finish);
+  roundRect(ctx, x, y, w, h, corner);
+  ctx.fill();
+  ctx.restore();
+
+  // ── machined edge highlight (top-left catches light) ──
+  const edge = ctx.createLinearGradient(x, y, x + w, y + h);
+  edge.addColorStop(0, "rgba(255,255,255,0.55)");
+  edge.addColorStop(0.32, "rgba(255,255,255,0.06)");
+  edge.addColorStop(0.62, "rgba(0,0,0,0.28)");
+  edge.addColorStop(1, "rgba(255,255,255,0.22)");
+  ctx.strokeStyle = edge;
+  ctx.lineWidth = Math.max(1, w * 0.0022);
+  roundRect(ctx, x + ctx.lineWidth / 2, y + ctx.lineWidth / 2, w - ctx.lineWidth, h - ctx.lineWidth, corner - ctx.lineWidth / 2);
+  ctx.stroke();
+
+  // ── black glass face inset into the rail ──
+  const gi = Math.max(1.25, w * 0.0085);
+  ctx.fillStyle = "#070708";
+  roundRect(ctx, x + gi, y + gi, w - gi * 2, h - gi * 2, Math.max(0, corner - gi));
+  ctx.fill();
+
+  // ── screen recess: inner shadow ring ──
+  ctx.strokeStyle = "rgba(0,0,0,0.55)";
+  ctx.lineWidth = Math.max(1, w * 0.004);
+  roundRect(ctx, sx - w * 0.002, sy - w * 0.002, sw + w * 0.004, sh + w * 0.004, screenRadius(model, sw) + w * 0.002);
+  ctx.stroke();
+
+  drawAntennaBands(ctx, x, y, w, h, base, rim);
+  drawSideButtons(ctx, x, y, w, h, model, base);
+
+  // ── front camera / earpiece / home button on the chins (SE) ──
+  if (chin > 0) {
+    const ey = y + chin * 0.52;
+    const ew = w * 0.24, eh = Math.max(1.5, h * 0.0035);
+    pill(ctx, x + w / 2 - ew / 2 + w * 0.03, ey, ew, eh, "#141416");
+    circle(ctx, x + w / 2 - ew * 0.72, ey + eh / 2, w * 0.012, "#101014");
+    circle(ctx, x + w / 2 - ew * 0.72, ey + eh / 2, w * 0.006, "#1b2430");
+
+    const hr = w * model.homeButton;
+    const hx = x + w / 2, hy = y + h - chin * 0.5;
+    const hg = ctx.createLinearGradient(hx - hr, hy - hr, hx + hr, hy + hr);
+    hg.addColorStop(0, mix(base, "#FFFFFF", 0.45));
+    hg.addColorStop(0.5, mix(base, "#FFFFFF", 0.10));
+    hg.addColorStop(1, mix(base, "#000000", 0.35));
+    circle(ctx, hx, hy, hr, hg);
+    circle(ctx, hx, hy, hr * 0.82, "#0b0b0d");
+    circle(ctx, hx, hy, hr * 0.68, "#141418");
+    ctx.strokeStyle = "rgba(255,255,255,0.18)";
+    ctx.lineWidth = Math.max(1, hr * 0.09);
+    roundRect(ctx, hx - hr * 0.30, hy - hr * 0.30, hr * 0.60, hr * 0.60, hr * 0.14);
+    ctx.stroke();
+  }
+
+  return { outer: { x, y, w, h }, screen: { x: sx, y: sy, w: sw, h: sh }, model };
+}
+
+/** Draw screen content clipped to the screen rect, with glass glare. */
+function drawScreenContent(
+  ctx: Ctx,
+  frame: Frame,
+  img: { width: number; height: number; draw: (ctx: Ctx, x: number, y: number, w: number, h: number) => void } | null,
+  zoom: number,
+  offsetY: number
+) {
+  const { x, y, w, h } = frame.screen;
+  const corner = screenRadius(frame.model, w);
+
+  ctx.save();
+  roundRect(ctx, x, y, w, h, corner);
+  ctx.clip();
+
+  ctx.fillStyle = "#08080a";
+  ctx.fillRect(x, y, w, h);
+
+  if (img) {
+    const scale = Math.max(w / img.width, h / img.height) * zoom;
+    const dw = img.width * scale, dh = img.height * scale;
+    const dx = x + (w - dw) / 2;
+    const dy = y + (h - dh) / 2 + offsetY * (dh - h) / 2;
+    img.draw(ctx, dx, dy, dw, dh);
+  } else {
+    // No screenshot yet: a calm placeholder so frames still read as devices.
+    const g = ctx.createLinearGradient(x, y, x + w, y + h);
+    g.addColorStop(0, "#1c2130");
+    g.addColorStop(0.55, "#0e1118");
+    g.addColorStop(1, "#1a1424");
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, w, h);
+    const glow = ctx.createRadialGradient(x + w * 0.5, y + h * 0.34, 0, x + w * 0.5, y + h * 0.34, w * 0.7);
+    glow.addColorStop(0, "rgba(120,150,255,0.16)");
+    glow.addColorStop(1, "rgba(120,150,255,0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(x, y, w, h);
+  }
+
+  // ── glass: diagonal glare + subtle inner vignette ──
+  const glare = ctx.createLinearGradient(x, y, x + w * 0.9, y + h * 0.55);
+  glare.addColorStop(0, "rgba(255,255,255,0.11)");
+  glare.addColorStop(0.28, "rgba(255,255,255,0.035)");
+  glare.addColorStop(0.52, "rgba(255,255,255,0)");
+  ctx.fillStyle = glare;
+  ctx.fillRect(x, y, w, h);
+
+  const vig = ctx.createRadialGradient(x + w / 2, y + h * 0.46, w * 0.32, x + w / 2, y + h * 0.46, w * 0.86);
+  vig.addColorStop(0, "rgba(0,0,0,0)");
+  vig.addColorStop(1, "rgba(0,0,0,0.16)");
+  ctx.fillStyle = vig;
+  ctx.fillRect(x, y, w, h);
+
+  ctx.restore();
+}
+
+/** Top-of-screen cutout: Dynamic Island / punch-hole / classic notch. */
+function drawNotch(ctx: Ctx, frame: Frame) {
+  const { x, y, w, h } = frame.screen;
+  const m = frame.model;
+
+  if (m.notch === "dynamic-island") {
+    const iw = w * m.islandW, ih = Math.max(w * 0.014, h * m.islandH);
+    const ix = x + w / 2 - iw / 2, iy = y + h * m.islandTop;
+
+    pill(ctx, ix, iy, iw, ih, "#000000");
+    ctx.strokeStyle = "rgba(255,255,255,0.10)";
+    ctx.lineWidth = Math.max(1, w * 0.0012);
+    roundRect(ctx, ix + 0.5, iy + 0.5, iw - 1, ih - 1, ih / 2);
+    ctx.stroke();
+
+    // Face ID sensor cluster (left, nearly invisible) + camera lens (right)
+    circle(ctx, ix + iw * 0.15, iy + ih * 0.5, ih * 0.12, "#050507");
+    circle(ctx, ix + iw * 0.84, iy + ih * 0.5, ih * 0.27, "#08080b");
+    circle(ctx, ix + iw * 0.84, iy + ih * 0.5, ih * 0.19, "#101623");
+    circle(ctx, ix + iw * 0.845, iy + ih * 0.44, ih * 0.055, "rgba(120,160,255,0.65)");
+  } else if (m.notch === "punch-hole") {
+    const cx = x + w / 2, cy = y + h * 0.024;
+    const r = Math.max(3, w * 0.018);
+    circle(ctx, cx, cy, r, "#020203");
+    circle(ctx, cx, cy, r * 0.72, "#0c1018");
+    circle(ctx, cx - r * 0.16, cy - r * 0.2, r * 0.24, "rgba(130,170,255,0.55)");
+  } else if (m.notch === "notch") {
+    const nw = w * 0.34, nh = h * 0.05;
+    const cx = x + w / 2 - nw / 2, cy = y;
+    ctx.fillStyle = "#000";
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + nh);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx + nw, cy);
+    ctx.lineTo(cx + nw, cy + nh);
+    ctx.arcTo(cx + nw * 0.72, cy + nh, cx + w / 2, cy + nh + nh * 0.35, nw * 0.16);
+    ctx.arcTo(cx + w / 2 * 0.28, cy + nh, cx, cy + nh, nw * 0.16);
+    ctx.closePath();
+    ctx.fill();
+    const ey = cy + nh * 0.42;
+    pill(ctx, x + w / 2 - w * 0.10, ey, w * 0.20, Math.max(1, nh * 0.10), "#0a0a0c");
+  }
+
+  // Home / gesture indicator
+  if (m.homeIndicator) {
+    if (m.platform === "ios") {
+      const hw = w * 0.30, hh = Math.max(2, h * 0.0052);
+      const hy = y + h - h * 0.016;
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.35)";
+      ctx.shadowBlur = 2;
+      pill(ctx, x + w / 2 - hw / 2, hy, hw, hh, "rgba(255,255,255,0.88)");
+      ctx.restore();
+    } else {
+      const hw = w * 0.16, hh = Math.max(1.5, h * 0.0045);
+      pill(ctx, x + w / 2 - hw / 2, y + h - h * 0.012, hw, hh, "rgba(255,255,255,0.55)");
+    }
+  }
+}
+
+/** MacBook frame: screen + notch + keyboard deck. */
+function drawMacFrame(
+  ctx: Ctx,
+  x: number, y: number, w: number, h: number,
+  shadow: number = 40
+): Frame {
+  const baseH = h * 0.16;
+  const screenH = h - baseH;
+  const corner = w * 0.012;
+
+  // lid with drop shadow
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.38)";
+  ctx.shadowBlur = shadow * 0.55;
+  ctx.shadowOffsetY = shadow * 0.28;
+  const lid = ctx.createLinearGradient(x, y, x + w, y + screenH);
+  lid.addColorStop(0, "#3a3b3e");
+  lid.addColorStop(0.5, "#202023");
+  lid.addColorStop(1, "#141416");
+  ctx.fillStyle = lid;
+  roundRect(ctx, x, y, w, screenH, corner);
+  ctx.fill();
+  ctx.restore();
+
+  // edge highlight
+  ctx.strokeStyle = "rgba(255,255,255,0.20)";
+  ctx.lineWidth = Math.max(1, w * 0.0018);
+  roundRect(ctx, x + 1, y + 1, w - 2, screenH - 2, corner);
+  ctx.stroke();
+
+  const bezel = w * 0.009;
+  const screen = { x: x + bezel, y: y + bezel, w: w - bezel * 2, h: screenH - bezel - bezel * 0.35 };
+
+  // black glass
+  ctx.fillStyle = "#050506";
+  roundRect(ctx, screen.x - w * 0.002, screen.y - w * 0.002, screen.w + w * 0.004, screen.h + w * 0.004, w * 0.006);
+  ctx.fill();
+
+  // notch + camera
+  const nw = w * 0.105, nh = screen.h * 0.026;
+  const nx = x + w / 2 - nw / 2;
+  ctx.fillStyle = "#000";
+  roundRect(ctx, nx, screen.y, nw, nh, w * 0.004);
+  ctx.fill();
+  circle(ctx, x + w / 2, screen.y + nh * 0.48, nw * 0.045, "#0b0d12");
+  circle(ctx, x + w / 2 - nw * 0.02, screen.y + nh * 0.46, nw * 0.014, "rgba(110,150,240,0.7)");
+
+  // hinge
+  const hingeG = ctx.createLinearGradient(x, y + screenH, x, y + screenH + h * 0.012);
+  hingeG.addColorStop(0, "#0c0c0e");
+  hingeG.addColorStop(1, "#2c2d31");
+  ctx.fillStyle = hingeG;
+  ctx.fillRect(x + w * 0.028, y + screenH, w * 0.944, h * 0.010);
+
+  // keyboard deck (slightly wider than the lid)
+  const bx = x - w * 0.018, bw = w * 1.036;
+  const by = y + screenH + h * 0.004;
+  const bh = h - (by - y);
+  const deck = ctx.createLinearGradient(bx, by, bx, by + bh);
+  deck.addColorStop(0, "#d4d6db");
+  deck.addColorStop(0.18, "#c3c5cb");
+  deck.addColorStop(1, "#9fa2a9");
+  ctx.fillStyle = deck;
+  roundRect(ctx, bx, by, bw, bh, w * 0.008);
+  ctx.fill();
+
+  // keyboard well
+  const kw = bw * 0.80, kh = bh * 0.50;
+  const kx = bx + (bw - kw) / 2, ky = by + bh * 0.12;
+  ctx.fillStyle = "#232529";
+  roundRect(ctx, kx, ky, kw, kh, w * 0.005);
+  ctx.fill();
+
+  // key tiles (function row + four main rows)
+  const cols = 14, rows = 5;
+  const gap = kw * 0.006;
+  const keyW = (kw - gap * (cols + 1)) / cols;
+  const keyH = (kh - gap * (rows + 1)) / rows;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      ctx.fillStyle = r === 0 ? "#17181b" : "#3a3d42";
+      roundRect(ctx, kx + gap + c * (keyW + gap), ky + gap + r * (keyH + gap), keyW, keyH, keyW * 0.12);
+      ctx.fill();
+    }
+  }
+  // spacebar
+  ctx.fillStyle = "#3a3d42";
+  roundRect(ctx, kx + kw * 0.36, ky + kh - gap - keyH, kw * 0.28, keyH, keyW * 0.12);
+  ctx.fill();
+
+  // speaker grilles flanking the keyboard — dot arrays, not solid blocks
+  const grilleW = (bw - kw) / 2 - bw * 0.045;
+  const holesX = 5, holesY = 4;
+  const holeR = Math.max(0.6, w * 0.0012);
+  ctx.fillStyle = "rgba(40,42,46,0.38)";
+  for (let side = 0; side < 2; side++) {
+    const gx0 = side ? kx + kw + bw * 0.024 : bx + bw * 0.018;
+    for (let r = 0; r < holesY; r++) {
+      for (let c = 0; c < holesX; c++) {
+        ctx.beginPath();
+        ctx.arc(gx0 + grilleW * (0.18 + c * 0.16), ky + kh * (0.22 + r * 0.19), holeR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // trackpad
+  const tw = kw * 0.44, th = bh * 0.22;
+  const ty = ky + kh + bh * 0.07;
+  ctx.fillStyle = "rgba(30,32,36,0.10)";
+  roundRect(ctx, bx + (bw - tw) / 2, ty, tw, th, w * 0.003);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(0,0,0,0.12)";
+  ctx.lineWidth = 1;
+  roundRect(ctx, bx + (bw - tw) / 2, ty, tw, th, w * 0.003);
+  ctx.stroke();
+
+  return { outer: { x, y, w, h }, screen, model: getDevice("macbook") };
+}
+
+/** Dispatch to the correct frame drawer based on model style. */
+function drawDeviceFrame(
+  ctx: Ctx,
+  x: number, y: number, w: number, h: number,
+  model: DeviceModel,
+  finish: Finish,
+  shadow: number,
+  img: { width: number; height: number; draw: (ctx: Ctx, x: number, y: number, w: number, h: number) => void } | null,
+  zoom: number,
+  offsetY: number,
+  tint?: string
+): Frame {
+  if (model.style === "mac") {
+    const f = drawMacFrame(ctx, x, y, w, h, shadow);
+    drawScreenContent(ctx, f, img, zoom, offsetY);
+    return f;
+  }
+  if (model.style === "frameless") {
+    const f = { outer: { x, y, w, h }, screen: { x, y, w, h }, model };
+    drawScreenContent(ctx, f, img, zoom, offsetY);
+    return f;
+  }
+  const f = deviceFrame(ctx, x, y, w, h, model, finish, shadow, tint);
+  drawScreenContent(ctx, f, img, zoom, offsetY);
+  drawNotch(ctx, f);
+  return f;
+}
+
+/** Fit a device inside an area without ever overflowing it. */
+function fitDevice(area: { x: number; y: number; w: number; h: number }, model: DeviceModel, scale = 1, align = 0): { x: number; y: number; w: number; h: number } {
+  let w = area.w * scale;
+  let h = w / model.aspect;
+  if (h > area.h * scale) {
+    h = area.h * scale;
+    w = h * model.aspect;
+  }
+  const free = area.w - w;
+  return {
+    x: area.x + free * (0.5 + Math.max(-1, Math.min(1, align)) * 0.5),
+    y: area.y + (area.h - h) / 2,
+    w,
+    h
+  };
+}
+
+/** Choose a frame finish that matches the theme's material language. */
+function finishFor(theme: Theme): Finish {
+  if (theme.vibe === "gradient" || theme.vibe === "neon" || theme.vibe === "dark") return "glass";
+  if (theme.vibe === "pastel" || theme.vibe === "playful") return "matte";
+  if (theme.vibe === "bold") return "glossy";
+  return "metal";
+}
+
+/* ── text layout (with shadow, outline, gradient fill options) ───────── */
+
+interface TextBlock {
+  eyebrow?: string;
+  headline: string;
+  subheadline?: string;
+}
+
+function parseFontSizePx(font: string): number {
+  const m = /(\d+(?:\.\d+)?)px/.exec(font);
+  return m ? parseFloat(m[1]!) : 16;
+}
+
+function measureSpaced(ctx: Ctx, text: string, gap: number): number {
+  let w = 0;
+  for (const ch of text) w += ctx.measureText(ch).width + gap;
+  return w;
+}
+
+/** Manual letter spacing — canvas has none natively. */
+function letterSpacingText(ctx: Ctx, text: string, spacing: number, x: number, y: number, align: "left" | "center") {
+  if (!spacing || spacing === 0) {
+    ctx.fillText(text, x, y);
+    return;
+  }
+  const px = parseFontSizePx(ctx.font);
+  const gap = spacing * px;
+  const totalWidth = measureSpaced(ctx, text, gap);
+  let cx = align === "center" ? x - totalWidth / 2 : x;
+  const prevAlign = ctx.textAlign;
+  ctx.textAlign = "left";
+  for (const ch of text) {
+    ctx.fillText(ch, cx, y);
+    cx += ctx.measureText(ch).width + gap;
+  }
+  ctx.textAlign = prevAlign;
+}
+
+function wrapText(ctx: Ctx, text: string, maxWidth: number): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [""];
+  const lines: string[] = [];
+  let cur = "";
+  for (const word of words) {
+    const attempt = cur ? `${cur} ${word}` : word;
+    if (ctx.measureText(attempt).width > maxWidth && cur) {
+      lines.push(cur);
+      cur = word;
+    } else cur = attempt;
+  }
+  if (cur) lines.push(cur);
+  return lines.length ? lines : [""];
+}
+
+function drawText(
+  ctx: Ctx,
+  text: TextBlock,
+  region: { x: number; y: number; w: number; h: number },
+  theme: Theme,
+  fonts: FontsIndex,
+  align: "left" | "center",
+  opts: {
+    shadow?: boolean;          // drop shadow behind text
+    shadowColor?: string;
+    shadowBlur?: number;
+    shadowOffset?: number;
+    outline?: boolean;         // stroke around text
+    outlineColor?: string;
+    outlineWidth?: number;
+    gradient?: boolean;        // gradient fill for headline
+    case?: "none" | "upper";
+    /** Base width for the type scale (defaults to the region width). */
+    sizeBase?: number;
+    /** Multiplier on the type scale. */
+    scale?: number;
+  } = {}
+) {
+  const p = theme.palette;
+  const dt = theme.defaultText;
+  const W = region.w;
+  const shadow = opts.shadow ?? false;
+  const base = opts.sizeBase ?? W;
+  const k = opts.scale ?? 1;
+  const sizes = {
+    headline: base * 0.09 * k,
+    sub: base * 0.036 * k,
+    eyebrow: base * 0.024 * k
+  };
+  const alignX = align === "center" ? region.x + W / 2 : region.x;
+  ctx.textAlign = align === "center" ? "center" : "left";
+  ctx.textBaseline = "top";
+
+  if (shadow) {
+    ctx.save();
+    ctx.shadowColor = opts.shadowColor ?? "rgba(0,0,0,0.45)";
+    ctx.shadowBlur = opts.shadowBlur ?? W * 0.006;
+    ctx.shadowOffsetY = opts.shadowOffset ?? W * 0.003;
+  }
+
+  let y = region.y;
+
+  // Eyebrow
+  if (text.eyebrow) {
+    ctx.fillStyle = p.accent;
+    ctx.font = fonts.get(dt.eyebrow.font, dt.eyebrow.weight, sizes.eyebrow);
+    const es = (dt.eyebrow.case === "upper" || opts.case === "upper") ? text.eyebrow.toUpperCase() : text.eyebrow;
+    letterSpacingText(ctx, es, dt.eyebrow.letterSpacing, alignX, y, align);
+    y += sizes.eyebrow * 1.9;
+  }
+
+  // Headline — wrap to fit
+  ctx.fillStyle = p.fg;
+  ctx.font = fonts.get(dt.headline.font, dt.headline.weight, sizes.headline);
+  const hlCase = opts.case ?? dt.headline.case;
+  const hl = hlCase === "upper" ? text.headline.toUpperCase() : text.headline;
+  const lines = wrapText(ctx, hl, W);
+  for (const ln of lines) {
+    if (opts.outline) {
+      ctx.strokeStyle = opts.outlineColor ?? "rgba(0,0,0,0.5)";
+      ctx.lineWidth = opts.outlineWidth ?? W * 0.0015;
+      ctx.strokeText(ln, alignX, y);
+    }
+    letterSpacingText(ctx, ln, dt.headline.letterSpacing, alignX, y, align);
+    y += sizes.headline * 1.16;
+  }
+  y += sizes.headline * 0.12;
+
+  // Subheadline
+  if (text.subheadline) {
+    ctx.fillStyle = p.fgMuted;
+    ctx.font = fonts.get(dt.subheadline.font, dt.subheadline.weight, sizes.sub);
+    for (const ln of wrapText(ctx, text.subheadline, W)) {
+      letterSpacingText(ctx, ln, dt.subheadline.letterSpacing, alignX, y, align);
+      y += sizes.sub * 1.45;
+    }
+  }
+
+  if (shadow) ctx.restore();
+}
+
+/* ── decorations (background ornamentation) ──────────────────────────── */
 
 function drawDecoration(ctx: Ctx, kind: string, w: number, h: number, theme: Theme, rnd: () => number) {
   const p = theme.palette;
@@ -165,7 +865,6 @@ function drawDecoration(ctx: Ctx, kind: string, w: number, h: number, theme: The
       break;
     }
     case "grid-perspective": {
-      // Retro perspective floor grid
       const horizon = h * 0.62;
       ctx.strokeStyle = rgba(p.accent, 0.35);
       ctx.lineWidth = w * 0.0012;
@@ -173,22 +872,17 @@ function drawDecoration(ctx: Ctx, kind: string, w: number, h: number, theme: The
       for (let i = -8; i <= 8; i++) {
         line(ctx, cx + i * w * 0.05, horizon, cx + i * w * 0.5, h);
       }
-      let y = horizon;
-      let dy = h * 0.004;
+      let y = horizon; let dy = h * 0.004;
       while (y < h) { line(ctx, 0, y, w, y); y += dy; dy *= 1.35; }
       break;
     }
     case "sun-grid": {
-      // Big retro sun
       const cx = w * 0.5, cy = h * 0.42, r = w * 0.30;
       const g = ctx.createLinearGradient(0, cy - r, 0, cy + r);
       g.addColorStop(0, rgba(p.accent, 0.9));
       g.addColorStop(1, rgba(p.decor ?? p.bg2, 0.9));
       ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fill();
-      // Sun slats
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = rgba(p.bg, 0.85);
       for (let i = 0; i < 6; i++) {
         const yy = cy + r * 0.05 + i * r * 0.16;
@@ -205,6 +899,15 @@ function drawDecoration(ctx: Ctx, kind: string, w: number, h: number, theme: The
         ctx.fillStyle = g;
         ctx.beginPath(); ctx.arc(ox, oy, or, 0, Math.PI * 2); ctx.fill();
       }
+      break;
+    }
+    case "studio-light": {
+      // Soft directional studio light (premium portrait look)
+      const g = ctx.createRadialGradient(w * 0.3, h * 0.2, 0, w * 0.3, h * 0.2, w * 0.9);
+      g.addColorStop(0, rgba("#FFFFFF", 0.12));
+      g.addColorStop(1, rgba("#FFFFFF", 0));
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
       break;
     }
     case "glow-accent": {
@@ -229,7 +932,6 @@ function drawDecoration(ctx: Ctx, kind: string, w: number, h: number, theme: The
       g.addColorStop(1, rgba(p.fg, 0));
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, w, h);
-      // Vignette
       const v = ctx.createRadialGradient(w / 2, h / 2, w * 0.3, w / 2, h / 2, w * 0.9);
       v.addColorStop(0, "rgba(0,0,0,0)");
       v.addColorStop(1, rgba(isDark(p.bg) ? "#000000" : p.fg, 0.08));
@@ -258,17 +960,13 @@ function drawDecoration(ctx: Ctx, kind: string, w: number, h: number, theme: The
       for (let i = 0; i < 14; i++) {
         ctx.lineWidth = w * (0.001 + rnd() * 0.003);
         const y = rnd() * h, len = w * (0.2 + rnd() * 0.5), x = rnd() * w;
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x + len, y + (rnd() - 0.5) * h * 0.02);
-        ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + len, y + (rnd() - 0.5) * h * 0.02); ctx.stroke();
       }
       break;
     }
     case "rays": {
       const cx = w * 0.5, cy = h * 0.08;
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
+      ctx.save(); ctx.globalCompositeOperation = "lighter";
       for (let i = 0; i < 7; i++) {
         const ang = Math.PI / 2 + (i - 3) * 0.22;
         ctx.fillStyle = rgba(p.accent, 0.05);
@@ -276,8 +974,7 @@ function drawDecoration(ctx: Ctx, kind: string, w: number, h: number, theme: The
         ctx.moveTo(cx, cy);
         ctx.lineTo(cx + Math.cos(ang - 0.08) * h, cy + Math.sin(ang - 0.08) * h);
         ctx.lineTo(cx + Math.cos(ang + 0.08) * h, cy + Math.sin(ang + 0.08) * h);
-        ctx.closePath();
-        ctx.fill();
+        ctx.closePath(); ctx.fill();
       }
       ctx.restore();
       break;
@@ -287,14 +984,11 @@ function drawDecoration(ctx: Ctx, kind: string, w: number, h: number, theme: The
         const r = w * (0.004 + rnd() * 0.012);
         ctx.strokeStyle = rgba(p.fg, 0.10);
         ctx.lineWidth = w * 0.0012;
-        ctx.beginPath();
-        ctx.arc(rnd() * w, rnd() * h, r, 0, Math.PI * 2);
-        ctx.stroke();
+        ctx.beginPath(); ctx.arc(rnd() * w, rnd() * h, r, 0, Math.PI * 2); ctx.stroke();
       }
       break;
     }
     case "noise": {
-      // Procedural grain, subtle
       const alpha = 0.035;
       const cell = Math.max(2, Math.floor(w / 500));
       for (let x = 0; x < w; x += cell) {
@@ -323,8 +1017,7 @@ function drawDecoration(ctx: Ctx, kind: string, w: number, h: number, theme: The
       for (let i = 0; i < 36; i++) {
         const x = rnd() * w, y = rnd() * h, s = w * (0.006 + rnd() * 0.01);
         ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(rnd() * Math.PI);
+        ctx.translate(x, y); ctx.rotate(rnd() * Math.PI);
         ctx.fillStyle = [p.accent, p.decor ?? p.bg2, p.fg][i % 3]!;
         ctx.globalAlpha = 0.5 + rnd() * 0.4;
         if (i % 2) ctx.fillRect(-s / 2, -s / 4, s, s / 2);
@@ -338,8 +1031,7 @@ function drawDecoration(ctx: Ctx, kind: string, w: number, h: number, theme: The
       for (let i = 0; i < 2; i++) {
         const bx = rnd() * w, by = rnd() * h, br = w * (0.25 + rnd() * 0.3);
         ctx.fillStyle = rgba(p.decor ?? p.bg2, 0.5);
-        blobPath(ctx, bx, by, br, rnd);
-        ctx.fill();
+        blobPath(ctx, bx, by, br, rnd); ctx.fill();
       }
       break;
     }
@@ -371,19 +1063,14 @@ function drawDecoration(ctx: Ctx, kind: string, w: number, h: number, theme: The
     }
     case "shape-circle": {
       ctx.fillStyle = rgba(p.accent, 0.10);
-      ctx.beginPath();
-      ctx.arc(w * 0.85, h * 0.14, w * 0.22, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.arc(w * 0.85, h * 0.14, w * 0.22, 0, Math.PI * 2); ctx.fill();
       break;
     }
     case "diagonal-cut": {
       ctx.fillStyle = rgba(p.decor ?? p.bg2, 0.5);
       ctx.beginPath();
-      ctx.moveTo(w, 0);
-      ctx.lineTo(w, h * 0.3);
-      ctx.lineTo(w * 0.55, 0);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(w, 0); ctx.lineTo(w, h * 0.3); ctx.lineTo(w * 0.55, 0);
+      ctx.closePath(); ctx.fill();
       break;
     }
     case "aurora-ribbon": {
@@ -393,13 +1080,11 @@ function drawDecoration(ctx: Ctx, kind: string, w: number, h: number, theme: The
         grad.addColorStop(0.5, rgba(i % 2 ? p.accent : p.decor ?? p.accent, 0.16));
         grad.addColorStop(1, rgba(p.accent, 0));
         ctx.fillStyle = grad;
-        ribbonPath(ctx, w, h, i, rnd);
-        ctx.fill();
+        ribbonPath(ctx, w, h, i, rnd); ctx.fill();
       }
       break;
     }
     case "riso-print": {
-      // Two misregistered color plates
       ctx.globalCompositeOperation = "multiply";
       ctx.fillStyle = rgba(p.accent, 0.12);
       blobPath(ctx, w * 0.3, h * 0.25, w * 0.4, rnd); ctx.fill();
@@ -438,7 +1123,6 @@ function drawDecoration(ctx: Ctx, kind: string, w: number, h: number, theme: The
         ctx.moveTo(x, y);
         ctx.bezierCurveTo(x + w * 0.02 * curve, y - h * 0.1, x - w * 0.03 * curve, y - h * 0.22, x + w * 0.01 * curve, y - h * 0.34);
         ctx.stroke();
-        // leaves
         for (let j = 1; j <= 3; j++) {
           const ly = y - j * h * 0.08;
           ctx.beginPath();
@@ -455,8 +1139,7 @@ function drawDecoration(ctx: Ctx, kind: string, w: number, h: number, theme: The
         g.addColorStop(0, rgba(mix(p.decor ?? p.bg2, "#FFFFFF", 0.3), 0.9));
         g.addColorStop(1, rgba(p.decor ?? p.bg2, 0.7));
         ctx.fillStyle = g;
-        blobPath(ctx, x, y, r, rnd);
-        ctx.fill();
+        blobPath(ctx, x, y, r, rnd); ctx.fill();
       }
       break;
     }
@@ -480,31 +1163,6 @@ function drawDecoration(ctx: Ctx, kind: string, w: number, h: number, theme: The
   }
 }
 
-function line(ctx: Ctx, x1: number, y1: number, x2: number, y2: number) {
-  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-}
-function dot(ctx: Ctx, x: number, y: number, r: number) {
-  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-}
-function blobPath(ctx: Ctx, cx: number, cy: number, r: number, rnd: () => number) {
-  ctx.beginPath();
-  const pts = 8;
-  const rs: number[] = [];
-  for (let i = 0; i < pts; i++) rs.push(r * (0.7 + rnd() * 0.5));
-  for (let i = 0; i <= pts; i++) {
-    const a = (i / pts) * Math.PI * 2;
-    const rr = rs[i % pts]!;
-    const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
-    if (i === 0) ctx.moveTo(x, y);
-    else {
-      const aPrev = ((i - 1) / pts) * Math.PI * 2;
-      const rPrev = rs[(i - 1) % pts]!;
-      const xPrev = cx + Math.cos(aPrev) * rPrev, yPrev = cy + Math.sin(aPrev) * rPrev;
-      ctx.quadraticCurveTo(xPrev, yPrev, (xPrev + x) / 2, (yPrev + y) / 2);
-    }
-  }
-  ctx.closePath();
-}
 function ribbonPath(ctx: Ctx, w: number, h: number, i: number, rnd: () => number) {
   const y0 = h * (0.18 + i * 0.10);
   const amp = h * 0.05;
@@ -518,301 +1176,420 @@ function ribbonPath(ctx: Ctx, w: number, h: number, i: number, rnd: () => number
   }
   ctx.closePath();
 }
-export function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: number) {
-  const rr = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + rr, y);
-  ctx.arcTo(x + w, y, x + w, y + h, rr);
-  ctx.arcTo(x + w, y + h, x, y + h, rr);
-  ctx.arcTo(x, y + h, x, y, rr);
-  ctx.arcTo(x, y, x + w, y, rr);
-  ctx.closePath();
-}
 
-/* ── device frame drawing ─────────────────────────────────────────────── */
+/* ── background drawing ──────────────────────────────────────────────── */
 
-interface Frame {
-  outer: { x: number; y: number; w: number; h: number };
-  screen: { x: number; y: number; w: number; h: number };
-  model: DeviceModel;
-}
-
-/** Filled pill / circle helpers used for island, lens, earpiece, buttons. */
-function pill(ctx: Ctx, x: number, y: number, w: number, h: number, color: string) {
-  ctx.fillStyle = color;
-  roundRect(ctx, x, y, w, h, Math.min(w, h) / 2);
-  ctx.fill();
-}
-function circle(ctx: Ctx, x: number, y: number, r: number, color: string) {
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-/** Draw one physical device body (distinct silhouette per model). */
-function deviceFrame(ctx: Ctx, x: number, y: number, w: number, h: number, model: DeviceModel, shadow: number): Frame {
-  const bezel = w * model.bezel;
-  const sx = x + bezel, sy = y + bezel;
-  const sw = w - bezel * 2, sh = h - bezel * 2;
-  const corner = sw * model.corner;
-
-  // Outer drop shadow
-  ctx.save();
-  ctx.shadowColor = "rgba(0,0,0,0.5)";
-  ctx.shadowBlur = shadow * 1.2;
-  ctx.shadowOffsetY = shadow * 0.3;
-  ctx.fillStyle = model.bodyColor;
-  roundRect(ctx, x, y, w, h, corner);
-  ctx.fill();
-  ctx.restore();
-
-  // Subtle bezel ring inside the body
-  ctx.strokeStyle = "rgba(255,255,255,0.06)";
-  ctx.lineWidth = Math.max(1, w * 0.0015);
-  roundRect(ctx, x + w * 0.003, y + w * 0.003, w - w * 0.006, h - w * 0.006, corner * 0.95);
-  ctx.stroke();
-
-  // Side buttons (iPhone: mute + 2 volume left, power right; iPad: volume + power)
-  if (model.sideButtons) {
-    const bw = w * 0.012;
-    const bx = model.bodyColor === "#242424" ? x - bw : x - bw * 0.9;
-    // Left stack (mute / volume)
-    pill(ctx, bx, y + h * 0.195, bw, h * 0.038, "rgba(0,0,0,0.35)");
-    pill(ctx, bx, y + h * 0.265, bw, h * 0.075, "rgba(0,0,0,0.35)");
-    pill(ctx, bx, y + h * 0.365, bw, h * 0.072, "rgba(0,0,0,0.35)");
-    // Right power button (longer)
-    pill(ctx, x + w - bw * 1.05, y + h * 0.30, bw * 1.15, h * 0.115, "rgba(0,0,0,0.35)");
-  }
-
-  return { outer: { x, y, w, h }, screen: { x: sx, y: sy, w: sw, h: sh }, model };
-}
-
-function drawScreenContent(
-  ctx: Ctx,
-  frame: Frame,
-  img: { width: number; height: number; draw: (ctx: Ctx, x: number, y: number, w: number, h: number) => void } | null,
-  zoom: number,
-  offsetY: number
-) {  const { x, y, w, h } = frame.screen;
-  const model = frame.model;
-  const corner = w * model.corner;
-
-  ctx.save();
-  roundRect(ctx, x, y, w, h, corner);
-  ctx.clip();
-  ctx.fillStyle = "#0a0a0a";
-  ctx.fillRect(x, y, w, h);
-
-  if (img) {
-    const scale = Math.max(w / img.width, h / img.height) * zoom;
-    const dw = img.width * scale, dh = img.height * scale;
-    const dx = x + (w - dw) / 2;
-    const dy = y + (h - dh) / 2 + offsetY * (dh - h) / 2;
-    img.draw(ctx, dx, dy, dw, dh);
-  }
-  ctx.restore();
-}
-
-/** Draw the top-of-screen cutout: Dynamic Island / punch-hole / classic notch. */
-function drawNotch(ctx: Ctx, frame: Frame, _theme?: Theme) {
-  const { x, y, w, h } = frame.screen;
-  const m = frame.model;
-
-  if (m.notch === "dynamic-island") {
-    // Earpiece speaker slit above the island
-    const ew = w * m.earpieceW, eh = w * m.earpieceH;
-    pill(ctx, x + w / 2 - ew / 2, y + h * m.islandTop - h * 0.018, ew, eh, "#000");
-
-    // Dynamic Island pill
-    const iw = w * m.islandW, ih = w * m.islandH;
-    const ix = x + w / 2 - iw / 2, iy = y + h * m.islandTop;
-    pill(ctx, ix, iy, iw, ih, "#000");
-
-    // Camera / Face-ID lens dot (right side of island, ~85% across, ~50% down)
-    circle(ctx, ix + iw * 0.845, iy + ih * 0.5, iw * 0.085, "#111");
-
-    // Proximity / sensor dots (left side of island)
-    circle(ctx, ix + iw * 0.16, iy + ih * 0.5, iw * 0.04, "#0a0a0a");
-    circle(ctx, ix + iw * 0.22, iy + ih * 0.62, iw * 0.03, "#0a0a0a");
-  } else if (m.notch === "punch-hole") {
-    // Centered punch-hole camera at top
-    const r = w * 0.018;
-    circle(ctx, x + w / 2, y + h * 0.022 + r, r, "#000");
-  } else if (m.notch === "notch") {
-    // Classic Face ID notch (iPhone 16 / Face ID era): wide top cutout
-    const nw = w * 0.36, nh = h * 0.055;
-    const cx = x + w / 2 - nw / 2, cy = y;
-    ctx.fillStyle = "#000";
-    ctx.beginPath();
-    ctx.moveTo(cx, cy + nh);
-    ctx.lineTo(cx, cy);
-    ctx.lineTo(cx + nw, cy);
-    ctx.lineTo(cx + nw, cy + nh);
-    // rounded bottom corners of notch
-    ctx.arcTo(cx + nw * 0.72, cy + nh, cx + w / 2, cy + nh + nh * 0.35, nw * 0.18);
-    ctx.arcTo(cx + w / 2 * 0.28, cy + nh, cx, cy + nh, nw * 0.18);
-    ctx.closePath();
-    ctx.fill();
-    // Earpiece inside notch
-    const ew = w * m.earpieceW, eh = w * m.earpieceH;
-    pill(ctx, x + w / 2 - ew / 2, cy + nh * 0.22, ew, eh, "#000");
-  }
-
-  // Home indicator pill at bottom (iOS gesture bar / Android nav pill)
-  if (m.homeIndicator && m.platform === "ios") {
-    const hw = w * 0.28, hh = h * 0.009;
-    pill(ctx, x + w / 2 - hw / 2, y + h - h * 0.034, hw, hh, "#444");
-  } else if (m.homeIndicator && m.platform === "android") {
-    const hw = w * 0.16, hh = h * 0.006;
-    pill(ctx, x + w / 2 - hw / 2, y + h - h * 0.026, hw, hh, "#333");
-  }
-}
-
-function drawMacFrame(ctx: Ctx, x: number, y: number, w: number, h: number, _theme: Theme, shadow: number): Frame {
-  // Screen body (dark space gray)
-  ctx.save();
-  ctx.shadowColor = "rgba(0,0,0,0.5)";
-  ctx.shadowBlur = shadow;
-  ctx.shadowOffsetY = shadow * 0.3;
-  ctx.fillStyle = "#1a1a1c";
-  roundRect(ctx, x, y, w, h * 0.90, w * 0.012);
-  ctx.fill();
-  ctx.restore();
-
-  const screen = { x: x + w * 0.012, y: y + h * 0.012, w: w - w * 0.024, h: h * 0.86 - h * 0.012 };
-
-  // Base / keyboard deck
-  ctx.fillStyle = "#c8c9ce";
-  roundRect(ctx, x - w * 0.03, y + h * 0.90, w * 1.06, h * 0.035, w * 0.008);
-  ctx.fill();
-
-  // MacBook notch at top center of screen
-  const nw = w * 0.12, nh = h * 0.024;
-  const cx = x + w / 2 - nw / 2;
-  ctx.fillStyle = "#000";
-  ctx.beginPath();
-  ctx.moveTo(cx, screen.y + nh);
-  ctx.lineTo(cx, screen.y);
-  ctx.lineTo(cx + nw, screen.y);
-  ctx.lineTo(cx + nw, screen.y + nh);
-  ctx.arcTo(cx + nw * 0.6, screen.y + nh, cx + w / 2, screen.y + nh + nh * 0.3, nw * 0.12);
-  ctx.arcTo(cx + nw * 0.4, screen.y + nh, cx, screen.y + nh, nw * 0.12);
-  ctx.closePath();
-  ctx.fill();
-
-  return { outer: { x, y, w, h }, screen, model: getDevice("macbook") };
-}
-
-/* ── text layout ──────────────────────────────────────────────────────── */
-
-interface TextBlock {
-  eyebrow?: string;
-  headline: string;
-  subheadline?: string;
-}
-
-function drawText(
-  ctx: Ctx,
-  text: TextBlock,
-  region: { x: number; y: number; w: number; h: number },
-  theme: Theme,
-  fonts: FontsIndex,
-  align: "left" | "center"
-) {
-  const p = theme.palette;
-  const dt = theme.defaultText;
-  const W = region.w;
-  const sizes = {
-    headline: W * 0.085,
-    sub: W * 0.034,
-    eyebrow: W * 0.022
-  };
-  const alignX = align === "center" ? region.x + W / 2 : region.x;
-  ctx.textAlign = align === "center" ? "center" : "left";
-  ctx.textBaseline = "top";
-
-  let y = region.y;
-
-  // Eyebrow
-  if (text.eyebrow) {
-    ctx.fillStyle = p.accent;
-    ctx.font = fonts.get(dt.eyebrow.font, dt.eyebrow.weight, sizes.eyebrow);
-    const es = text.eyebrow.toUpperCase();
-    letterSpacingText(ctx, es, dt.eyebrow.letterSpacing, alignX, y, align);
-    y += sizes.eyebrow * 1.9;
-  }
-
-  // Headline — wrap to fit
-  ctx.fillStyle = p.fg;
-  ctx.font = fonts.get(dt.headline.font, dt.headline.weight, sizes.headline);
-  const hl = dt.headline.case === "upper" ? text.headline.toUpperCase() : text.headline;
-  const lines = wrapText(ctx, hl, W);
-  for (const ln of lines) {
-    letterSpacingText(ctx, ln, dt.headline.letterSpacing, alignX, y, align);
-    y += sizes.headline * 1.14;
-  }
-  y += sizes.headline * 0.14;
-
-  // Subheadline
-  if (text.subheadline) {
-    ctx.fillStyle = p.fgMuted;
-    ctx.font = fonts.get(dt.subheadline.font, dt.subheadline.weight, sizes.sub);
-    for (const ln of wrapText(ctx, text.subheadline, W)) {
-      letterSpacingText(ctx, ln, dt.subheadline.letterSpacing, alignX, y, align);
-      y += sizes.sub * 1.4;
-    }
-  }
-}
-
-function wrapText(ctx: Ctx, text: string, maxWidth: number): string[] {
-  const words = text.split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [""];
-  const lines: string[] = [];
-  let cur = "";
-  for (const word of words) {
-    const attempt = cur ? `${cur} ${word}` : word;
-    if (ctx.measureText(attempt).width > maxWidth && cur) {
-      lines.push(cur);
-      cur = word;
-    } else cur = attempt;
-  }
-  if (cur) lines.push(cur);
-  return lines.length ? lines : [""];
-}
-
-/** Manual letter spacing — canvas has none natively. */
-function letterSpacingText(ctx: Ctx, text: string, spacing: number, x: number, y: number, align: "left" | "center") {
-  if (!spacing) {
-    ctx.fillText(text, x, y);
+function drawBackground(ctx: Ctx, W: number, H: number, bg: Slide["background"], theme: Theme) {
+  if (bg.kind === "solid" || !bg.color2) {
+    ctx.fillStyle = bg.color;
+    ctx.fillRect(0, 0, W, H);
     return;
   }
-  const px = parseFontSizePx(ctx.font);
-  const gap = spacing * px;
-  const totalWidth = measureSpaced(ctx, text, gap);
-  let cx = align === "center" ? x - totalWidth / 2 : x;
-  const prevAlign = ctx.textAlign;
-  ctx.textAlign = "left";
-  for (const ch of text) {
-    ctx.fillText(ch, cx, y);
-    cx += ctx.measureText(ch).width + gap;
+  if (bg.kind === "mesh") {
+    // Soft mesh gradient: multiple overlapping radial blobs
+    const rnd = mulberry(hashString(theme.id));
+    for (let i = 0; i < 5; i++) {
+      const g = ctx.createRadialGradient(
+        rnd() * W, rnd() * H, 0,
+        rnd() * W, rnd() * H, W * 0.6
+      );
+      g.addColorStop(0, i % 2 === 0 ? bg.color : (bg.color2 ?? pBg(theme)));
+      g.addColorStop(1, i % 2 === 0 ? (bg.color2 ?? pBg(theme)) : bg.color);
+      ctx.fillStyle = g;
+      ctx.globalAlpha = 0.5 + rnd() * 0.3;
+      ctx.fillRect(0, 0, W, H);
+    }
+    ctx.globalAlpha = 1;
+    return;
   }
-  ctx.textAlign = prevAlign;
+  const ang = ((bg.angle ?? 160) * Math.PI) / 180;
+  const g = ctx.createLinearGradient(
+    0, 0,
+    Math.cos(ang) * W, Math.sin(ang) * H
+  );
+  g.addColorStop(0, bg.color);
+  g.addColorStop(1, bg.color2 ?? pBg(theme));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
 }
 
-function parseFontSizePx(font: string): number {
-  const m = /(\d+(?:\.\d+)?)px/.exec(font);
-  return m ? parseFloat(m[1]!) : 16;
+function pBg(theme: Theme): string { return theme.palette.bg; }
+
+/* ── composition modes ───────────────────────────────────────────────── */
+
+type Composition = "split" | "hero" | "editorial" | "store" | "overlay" | "minimal";
+
+function compositionOf(layout: LayoutSpec): Composition {
+  return layout.composition ?? "split";
 }
 
-function measureSpaced(ctx: Ctx, text: string, gap: number): number {
-  let w = 0;
-  for (const ch of text) w += ctx.measureText(ch).width + gap;
-  return w;
+/** Place and draw a device inside a box, honoring fit, alignment and tilt. */
+function placeDevice(
+  ctx: Ctx,
+  box: { x: number; y: number; w: number; h: number },
+  model: DeviceModel,
+  finish: Finish,
+  img: any,
+  slide: Slide,
+  tint: string,
+  scale = 1,
+  align = 0,
+  tilt = 0
+): Frame {
+  const d = fitDevice(box, model, scale, align);
+  if (tilt) {
+    const cx = d.x + d.w / 2, cy = d.y + d.h / 2;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((Math.max(-6, Math.min(6, tilt)) * Math.PI) / 180);
+    ctx.translate(-cx, -cy);
+  }
+  const f = drawDeviceFrame(ctx, d.x, d.y, d.w, d.h, model, finish, 55, img, slide.device.zoom, slide.device.offsetY, tint);
+  if (tilt) ctx.restore();
+  return f;
 }
 
-function defaultLayout(): LayoutSpec {
-  return { textPlacement: "top", deviceAlign: 0, deviceScale: 0.9, tilt: 0 };
+function scaleOf(layout: LayoutSpec, base: number): number {
+  const ds = layout.deviceScale ?? 0.9;
+  // 0.9 is the neutral "100%" size; the slider can only shrink inside a layout box.
+  return Math.min(1, Math.max(0.55, ds / 0.9)) * base;
+}
+
+function typeOpts(theme: Theme, baseW: number, over = false, scale = 1) {
+  return {
+    shadow: isDark(theme.palette.bg) || over || luminance(theme.palette.fg) > 190,
+    shadowColor: "rgba(0,0,0,0.42)",
+    shadowBlur: baseW * 0.004,
+    shadowOffset: baseW * 0.0015,
+    sizeBase: baseW,
+    scale
+  };
+}
+
+/** Render portrait composition based on mode. */
+function renderPortrait(
+  ctx: Ctx,
+  opts: { ctx: Ctx; width: number; height: number; slide: Slide; theme: Theme; image: any; loader: any; fonts: FontsIndex },
+  layout: LayoutSpec,
+  img: any
+) {
+  const { width: W, height: H, slide, theme } = opts;
+  const fonts = opts.fonts;
+  const p = theme.palette;
+  const comp = compositionOf(layout);
+  const pad = W * 0.06;
+  const model = pickModel(opts);
+  const finish = finishFor(theme);
+  const tint = p.frameColor;
+  const tilt = layout.tilt ?? 0;
+
+  const place = (box: { x: number; y: number; w: number; h: number }, scale = 1, align = layout.deviceAlign, t = 0) =>
+    placeDevice(ctx, box, model, finish, img, slide, tint, scale, align, t);
+
+  if (comp === "minimal") {
+    const f = place({ x: pad, y: H * 0.165, w: W - pad * 2, h: H * 0.63 }, scaleOf(layout, 0.98), 0, tilt);
+    if (slide.text.eyebrow) {
+      ctx.fillStyle = p.accent;
+      ctx.font = fonts.get(theme.defaultText.eyebrow.font, theme.defaultText.eyebrow.weight, W * 0.026);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(slide.text.eyebrow.toUpperCase(), W / 2, f.outer.y - H * 0.05);
+    }
+    drawText(ctx, { headline: slide.text.headline, subheadline: slide.text.subheadline }, {
+      x: pad, y: f.outer.y + f.outer.h + H * 0.035, w: W - pad * 2, h: H * 0.12
+    }, theme, fonts, "center", typeOpts(theme, W, false, 0.58));
+    return;
+  }
+
+  if (comp === "hero") {
+    // Stage light: a soft accent pool and floor ring put the device on a pedestal.
+    const cx = W / 2, cy = H * 0.55;
+    const halo = ctx.createRadialGradient(cx, cy, W * 0.03, cx, cy, W * 0.80);
+    halo.addColorStop(0, rgba(p.accent, 0.52));
+    halo.addColorStop(0.45, rgba(p.accent, 0.18));
+    halo.addColorStop(1, rgba(p.accent, 0));
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, W, H);
+
+    const floorY = H * 0.945;
+    ctx.save();
+    ctx.translate(cx, floorY);
+    ctx.scale(1, 0.055);
+    const pool = ctx.createRadialGradient(0, 0, 0, 0, 0, W * 0.50);
+    pool.addColorStop(0, rgba(p.accent, 0.55));
+    pool.addColorStop(0.55, rgba(p.accent, 0.18));
+    pool.addColorStop(1, rgba(p.accent, 0));
+    ctx.fillStyle = pool;
+    ctx.beginPath();
+    ctx.arc(0, 0, W * 0.50, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.strokeStyle = rgba(p.fg, 0.20);
+    ctx.lineWidth = Math.max(1, W * 0.0016);
+    ctx.beginPath();
+    ctx.ellipse(cx, floorY, W * 0.42, H * 0.016, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = rgba(p.accent, 0.45);
+    ctx.beginPath();
+    ctx.ellipse(cx, floorY, W * 0.30, H * 0.011, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    place({ x: pad * 0.5, y: H * 0.235, w: W - pad, h: H * 0.665 }, 1, 0, tilt);
+    drawText(ctx, slide.text, {
+      x: pad, y: pad * 1.05, w: W - pad * 2, h: H * 0.20
+    }, theme, fonts, "center", typeOpts(theme, W, true, 1.05));
+    return;
+  }
+
+  if (comp === "editorial") {
+    ctx.strokeStyle = rgba(p.accent, 0.9);
+    ctx.lineWidth = Math.max(1, W * 0.002);
+    line(ctx, pad, H * 0.085, pad + W * 0.10, H * 0.085);
+
+    drawText(ctx, slide.text, {
+      x: pad, y: H * 0.105, w: W * 0.42, h: H * 0.30
+    }, theme, fonts, "left", typeOpts(theme, W, false, 0.88));
+
+    const f = place({ x: W * 0.46, y: H * 0.40, w: W * 0.52, h: H * 0.55 }, scaleOf(layout, 0.98), 1, tilt);
+    ctx.strokeStyle = rgba(p.fg, 0.25);
+    ctx.lineWidth = Math.max(1, W * 0.0015);
+    line(ctx, f.outer.x, f.outer.y + f.outer.h + H * 0.028, f.outer.x + f.outer.w, f.outer.y + f.outer.h + H * 0.028);
+    return;
+  }
+
+  if (comp === "store") {
+    const headerY = pad * 0.62;
+    const icon = W * 0.115;
+    const ig = ctx.createLinearGradient(pad, headerY, pad + icon, headerY + icon);
+    ig.addColorStop(0, p.accent);
+    ig.addColorStop(1, mix(p.accent, p.bg2, 0.55));
+    ctx.fillStyle = ig;
+    roundRect(ctx, pad, headerY, icon, icon, icon * 0.24);
+    ctx.fill();
+    ctx.fillStyle = p.onAccent;
+    const gx = pad + icon * 0.24, gy = headerY + icon * 0.24, gw = icon * 0.52, gh = icon * 0.52;
+    roundRect(ctx, gx, gy + gh * 0.55, gw * 0.22, gh * 0.45, gw * 0.06); ctx.fill();
+    roundRect(ctx, gx + gw * 0.39, gy + gh * 0.28, gw * 0.22, gh * 0.72, gw * 0.06); ctx.fill();
+    roundRect(ctx, gx + gw * 0.78, gy, gw * 0.22, gh, gw * 0.06); ctx.fill();
+
+    ctx.fillStyle = p.fg;
+    ctx.font = fonts.get("Inter", 700, W * 0.042);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText("Your App", pad + icon + W * 0.028, headerY + W * 0.004);
+    const starX = pad + icon + W * 0.028;
+    ctx.fillStyle = p.accent;
+    ctx.font = fonts.get("Inter", 600, W * 0.028);
+    ctx.fillText("4.9 ★★★★★", starX, headerY + icon * 0.52);
+    const starsW = ctx.measureText("4.9 ★★★★★").width;
+    ctx.fillStyle = p.fgMuted;
+    ctx.font = fonts.get("Inter", 500, W * 0.024);
+    ctx.fillText("12K Ratings", starX + starsW + W * 0.022, headerY + icon * 0.55);
+
+    const bw = W * 0.19, bh = W * 0.075;
+    const bx = W - pad - bw, by = headerY + icon * 0.5 - bh * 0.5;
+    ctx.fillStyle = p.fg;
+    roundRect(ctx, bx, by, bw, bh, bh / 2);
+    ctx.fill();
+    ctx.fillStyle = p.bg;
+    ctx.font = fonts.get("Inter", 800, W * 0.03);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("GET", bx + bw / 2, by + bh / 2 + 1);
+
+    drawText(ctx, slide.text, {
+      x: pad, y: H * 0.155, w: W - pad * 2, h: H * 0.15
+    }, theme, fonts, "left", typeOpts(theme, W, false, 0.80));
+
+    place({ x: pad, y: H * 0.36, w: W - pad * 2, h: H * 0.625 }, 1, 0, tilt);
+    return;
+  }
+
+  if (comp === "overlay") {
+    place({ x: pad * 0.45, y: H * 0.035, w: W - pad * 0.9, h: H * 0.94 }, 1, 0, tilt);
+
+    const cardW = W * 0.88, cardH = H * 0.245;
+    const cardX = (W - cardW) / 2, cardY = H - cardH;
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,0.28)";
+    ctx.shadowBlur = W * 0.035;
+    ctx.shadowOffsetY = W * 0.012;
+    ctx.fillStyle = rgba(p.bg, 0.92);
+    roundRect(ctx, cardX, cardY, cardW, cardH, W * 0.045);
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = rgba(p.fg, 0.12);
+    ctx.lineWidth = Math.max(1, W * 0.0015);
+    roundRect(ctx, cardX, cardY, cardW, cardH, W * 0.045);
+    ctx.stroke();
+
+    ctx.fillStyle = p.accent;
+    roundRect(ctx, cardX + W * 0.038, cardY + cardH * 0.10, W * 0.008, cardH * 0.80, W * 0.004);
+    ctx.fill();
+
+    drawText(ctx, slide.text, {
+      x: cardX + W * 0.070, y: cardY + H * 0.030, w: cardW - W * 0.105, h: cardH - H * 0.055
+    }, theme, fonts, "left", typeOpts(theme, W, false, 0.82));
+    return;
+  }
+
+  // split — the dependable store classic
+  if (layout.textPlacement === "bottom") {
+    place({ x: pad, y: H * 0.055, w: W - pad * 2, h: H * 0.65 }, scaleOf(layout, 0.98), layout.deviceAlign, tilt);
+    drawText(ctx, slide.text, {
+      x: pad, y: H * 0.735, w: W - pad * 2, h: H * 0.22
+    }, theme, fonts, "center", typeOpts(theme, W));
+    return;
+  }
+
+  drawText(ctx, slide.text, {
+    x: pad, y: pad * 1.05, w: W - pad * 2, h: H * 0.25
+  }, theme, fonts, "center", typeOpts(theme, W));
+  place({ x: pad, y: H * 0.285, w: W - pad * 2, h: H * 0.66 }, scaleOf(layout, 0.98), layout.deviceAlign, tilt);
+}
+
+/** Render landscape composition based on mode. */
+function renderLandscape(
+  ctx: Ctx,
+  opts: { ctx: Ctx; width: number; height: number; slide: Slide; theme: Theme; image: any; loader: any; fonts: FontsIndex },
+  layout: LayoutSpec,
+  img: any
+) {
+  const { width: W, height: H, slide, theme } = opts;
+  const fonts = opts.fonts;
+  const p = theme.palette;
+  const comp = compositionOf(layout);
+  const pad = H * 0.06;
+  const model = pickModel(opts);
+  const finish = finishFor(theme);
+  const tint = p.frameColor;
+  const tilt = layout.tilt ?? 0;
+
+  const place = (box: { x: number; y: number; w: number; h: number }, scale = 1, align = 0, t = 0) =>
+    placeDevice(ctx, box, model, finish, img, slide, tint, scale, align, t);
+
+  if (comp === "minimal") {
+    const f = place({ x: W * 0.44, y: H * 0.06, w: W * 0.52, h: H * 0.88 }, scaleOf(layout, 1), 1, tilt);
+    if (slide.text.eyebrow) {
+      ctx.fillStyle = p.accent;
+      ctx.font = fonts.get(theme.defaultText.eyebrow.font, theme.defaultText.eyebrow.weight, H * 0.026);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(slide.text.eyebrow.toUpperCase(), pad, f.outer.y + H * 0.05);
+    }
+    drawText(ctx, { headline: slide.text.headline, subheadline: slide.text.subheadline }, {
+      x: pad, y: H * 0.42, w: W * 0.34, h: H * 0.36
+    }, theme, fonts, "left", typeOpts(theme, H, false, 0.52));
+    return;
+  }
+
+  if (comp === "hero") {
+    // Stage light behind the device, no scrim: type and product stay separate.
+    const cx = W * 0.74, cy = H * 0.5;
+    const halo = ctx.createRadialGradient(cx, cy, H * 0.04, cx, cy, H * 0.86);
+    halo.addColorStop(0, rgba(p.accent, 0.34));
+    halo.addColorStop(0.5, rgba(p.accent, 0.12));
+    halo.addColorStop(1, rgba(p.accent, 0));
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, W, H);
+
+    place({ x: W * 0.50, y: H * 0.02, w: W * 0.48, h: H * 0.96 }, 1, 1, tilt);
+    drawText(ctx, slide.text, {
+      x: pad, y: H * 0.18, w: W * 0.42, h: H * 0.64
+    }, theme, fonts, "left", typeOpts(theme, H, true, 1.0));
+    return;
+  }
+
+  if (comp === "editorial") {
+    const f = place({ x: pad, y: H * 0.05, w: W * 0.42, h: H * 0.90 }, scaleOf(layout, 1), 0, tilt);
+    ctx.strokeStyle = rgba(p.accent, 0.9);
+    ctx.lineWidth = Math.max(1, H * 0.002);
+    line(ctx, f.outer.x + f.outer.w + pad * 0.7, pad, f.outer.x + f.outer.w + pad * 0.7 + W * 0.08, pad);
+
+    drawText(ctx, slide.text, {
+      x: f.outer.x + f.outer.w + pad * 0.7, y: pad + H * 0.055, w: W - (f.outer.x + f.outer.w + pad * 0.7) - pad, h: H * 0.78
+    }, theme, fonts, "left", typeOpts(theme, H, false, 0.88));
+    return;
+  }
+
+  if (comp === "overlay") {
+    place({ x: W * 0.30, y: H * 0.04, w: W * 0.48, h: H * 0.92 }, 1, 1, tilt);
+    const cardW = W * 0.40, cardH = H * 0.58;
+    const cardX = pad * 0.8, cardY = H * 0.21;
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,0.28)";
+    ctx.shadowBlur = H * 0.04;
+    ctx.shadowOffsetY = H * 0.012;
+    ctx.fillStyle = rgba(p.bg, 0.93);
+    roundRect(ctx, cardX, cardY, cardW, cardH, H * 0.045);
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = rgba(p.fg, 0.12);
+    ctx.lineWidth = Math.max(1, H * 0.0015);
+    roundRect(ctx, cardX, cardY, cardW, cardH, H * 0.045);
+    ctx.stroke();
+    ctx.fillStyle = p.accent;
+    roundRect(ctx, cardX + H * 0.035, cardY + cardH * 0.08, H * 0.008, cardH * 0.84, H * 0.004);
+    ctx.fill();
+    drawText(ctx, slide.text, {
+      x: cardX + H * 0.065, y: cardY + H * 0.055, w: cardW - H * 0.11, h: cardH - H * 0.11
+    }, theme, fonts, "left", typeOpts(theme, H, false, 0.72));
+    return;
+  }
+
+  if (comp === "store") {
+    const headerY = pad * 0.55;
+    const icon = H * 0.115;
+    const ig = ctx.createLinearGradient(pad, headerY, pad + icon, headerY + icon);
+    ig.addColorStop(0, p.accent);
+    ig.addColorStop(1, mix(p.accent, p.bg2, 0.55));
+    ctx.fillStyle = ig;
+    roundRect(ctx, pad, headerY, icon, icon, icon * 0.24);
+    ctx.fill();
+    ctx.fillStyle = p.onAccent;
+    const gx = pad + icon * 0.24, gy = headerY + icon * 0.24, gw = icon * 0.52, gh = icon * 0.52;
+    roundRect(ctx, gx, gy + gh * 0.55, gw * 0.22, gh * 0.45, gw * 0.06); ctx.fill();
+    roundRect(ctx, gx + gw * 0.39, gy + gh * 0.28, gw * 0.22, gh * 0.72, gw * 0.06); ctx.fill();
+    roundRect(ctx, gx + gw * 0.78, gy, gw * 0.22, gh, gw * 0.06); ctx.fill();
+    ctx.fillStyle = p.fg;
+    ctx.font = fonts.get("Inter", 700, H * 0.042);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText("Your App", pad + icon + H * 0.026, headerY + H * 0.004);
+    ctx.fillStyle = p.accent;
+    ctx.font = fonts.get("Inter", 600, H * 0.028);
+    ctx.fillText("4.9 ★★★★★", pad + icon + H * 0.026, headerY + icon * 0.52);
+
+    drawText(ctx, slide.text, {
+      x: pad, y: H * 0.30, w: W * 0.40, h: H * 0.38
+    }, theme, fonts, "left", typeOpts(theme, H, false, 0.76));
+
+    place({ x: W * 0.52, y: H * 0.04, w: W * 0.46, h: H * 0.92 }, 1, 1, tilt);
+    return;
+  }
+
+  // split
+  drawText(ctx, slide.text, {
+    x: pad, y: pad, w: W * 0.44 - pad, h: H - pad * 2
+  }, theme, fonts, "left", typeOpts(theme, H, false, 0.86));
+  place({ x: W * 0.52, y: H * 0.025, w: W * 0.46, h: H * 0.95 }, scaleOf(layout, 1), 1, tilt);
+}
+
+function pickModel(opts: any): DeviceModel {
+  const deviceStyle = opts.slide.device.style;
+  if (deviceStyle === "frameless") {
+    return { ...getDevice("iphone-16-pro"), style: "frameless", notch: "none", homeIndicator: false, sideButtons: false };
+  }
+  const explicit = opts.slide.device.model;
+  if (typeof explicit === "string" && explicit) return getDevice(explicit);
+  const byStyle: Record<string, string> = {
+    iphone: "iphone-16-pro-max",
+    android: "pixel-9-pro",
+    ipad: "ipad-pro-13",
+    mac: "macbook"
+  };
+  return getDevice(byStyle[deviceStyle] ?? "iphone-16-pro-max");
 }
 
 /* ── main render ──────────────────────────────────────────────────────── */
@@ -843,195 +1620,26 @@ export async function renderSlide(opts: RenderOptions): Promise<void> {
     for (const d of theme.decorations) drawDecoration(ctx, d, W, H, theme, rnd);
   }
 
-  // 3. Image
+  // 3. Load image
   let img: Awaited<ReturnType<ImageLoader>> | null = null;
   if (opts.image) {
     try { img = await opts.loader(opts.image.src); } catch { img = null; }
   }
 
-  const layout: LayoutSpec = { ...defaultLayout(), ...theme.layout, ...slide.layout };
-
-  // 4. Layout compose
+  // 4. Compose by orientation
   const isLandscape = W > H;
+  const layout: LayoutSpec = { ...{ textPlacement: "top", deviceAlign: 0, deviceScale: 0.9, tilt: 0 }, ...theme.layout, ...slide.layout };
   if (isLandscape) {
-    renderLandscape(ctx, opts, layout, img);
+    renderLandscape(ctx, { ctx, width: W, height: H, slide, theme, image: opts.image, loader: opts.loader, fonts: opts.fonts }, layout, img);
   } else {
-    renderPortrait(ctx, opts, layout, img);
+    renderPortrait(ctx, { ctx, width: W, height: H, slide, theme, image: opts.image, loader: opts.loader, fonts: opts.fonts }, layout, img);
   }
 
-  ctx.restore();
-}
-
-function drawBackground(ctx: Ctx, W: number, H: number, bg: Slide["background"], _theme: Theme) {
-  if (bg.kind === "solid" || !bg.color2) {
-    ctx.fillStyle = bg.color;
-    ctx.fillRect(0, 0, W, H);
-    return;
-  }
-  const ang = ((bg.angle ?? 160) * Math.PI) / 180;
-  const g = ctx.createLinearGradient(
-    0, 0,
-    Math.cos(ang) * W, Math.sin(ang) * H
-  );
-  g.addColorStop(0, bg.color);
-  g.addColorStop(1, bg.color2);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
-}
-
-function renderPortrait(
-  ctx: Ctx,
-  opts: RenderOptions,
-  layout: LayoutSpec,
-  img: Awaited<ReturnType<ImageLoader>> | null
-) {
-  const { width: W, height: H, slide, theme } = opts;
-  const fonts = opts.fonts;
-  const model = pickModel(opts);
-  const pad = W * 0.07;
-  const textFrac = 0.34;
-  const textTop = slide.text.headline || slide.text.subheadline || slide.text.eyebrow;
-
-  const placement = layout.textPlacement;
-
-  if (placement === "center-overlay" || placement === "behind") {
-    // Device fills the frame, text overlays or sits behind
-    drawDevice(ctx, opts, model, pad, pad, W - pad * 2, H - pad * 2, img, layout, "center");
-    if (textTop) {
-      // Overlay text at top with scrim
-      const scrimH = H * 0.30;
-      const g = ctx.createLinearGradient(0, 0, 0, scrimH);
-      g.addColorStop(0, rgba(isDark(theme.palette.bg) ? "#000000" : "#FFFFFF", 0.55));
-      g.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, W, scrimH);
-      drawText(ctx, slide.text, { x: pad, y: pad, w: W - pad * 2, h: scrimH - pad }, theme, fonts, "left");
-    }
-    return;
-  }
-
-  // Standard: text block then device
-  const textRegion = { x: pad, y: pad, w: W - pad * 2, h: H * textFrac };
-  const deviceArea = { x: pad, y: pad + H * (textFrac + 0.02), w: W - pad * 2, h: H - pad * 2 - H * (textFrac + 0.02) };
-
-  if (placement === "bottom") {
-    const devArea = { x: pad, y: pad, w: W - pad * 2, h: H * (1 - textFrac - 0.06) };
-    drawDevice(ctx, opts, model, devArea.x, devArea.y, devArea.w, devArea.h, img, layout, "top");
-    drawText(ctx, slide.text, { x: pad, y: devArea.y + devArea.h + H * 0.03, w: W - pad * 2, h: H * textFrac * 0.8 }, theme, fonts, alignFor(layout));
-    return;
-  }
-
-  drawText(ctx, slide.text, textRegion, theme, fonts, alignFor(layout));
-  drawDevice(ctx, opts, model, deviceArea.x, deviceArea.y, deviceArea.w, deviceArea.h, img, layout, "bottom");
-}
-
-function renderLandscape(
-  ctx: Ctx,
-  opts: RenderOptions,
-  layout: LayoutSpec,
-  img: Awaited<ReturnType<ImageLoader>> | null
-) {
-  const { width: W, height: H, slide, theme } = opts;
-  const fonts = opts.fonts;
-  const model = pickModel(opts);
-  const pad = H * 0.07;
-
-  const half = W * 0.46;
-  const textCol = { x: pad, y: pad, w: half - pad * 1.5, h: H - pad * 2 };
-
-  if (layout.textPlacement === "right" || (layout.textPlacement === "top" && W > H * 1.2)) {
-    // Text left, device right (landscape default)
-    drawText(ctx, slide.text, textCol, theme, fonts, "left");
-    const deviceArea = { x: W * 0.52, y: pad, w: W * 0.44, h: H - pad * 2 };
-    drawDevice(ctx, opts, model, deviceArea.x, deviceArea.y, deviceArea.w, deviceArea.h, img, layout, "left");
-    return;
-  }
-  if (layout.textPlacement === "left") {
-    const deviceArea = { x: pad, y: pad, w: W * 0.44, h: H - pad * 2 };
-    drawDevice(ctx, opts, model, deviceArea.x, deviceArea.y, deviceArea.w, deviceArea.h, img, layout, "right");
-    drawText(ctx, slide.text, { x: W * 0.52, y: pad, w: half - pad, h: H - pad * 2 }, theme, fonts, "left");
-    return;
-  }
-  // fallback: text top
-  drawText(ctx, slide.text, { x: pad, y: pad, w: W - pad * 2, h: H * 0.3 }, theme, fonts, "left");
-  drawDevice(ctx, opts, model, pad, H * 0.34, W - pad * 2, H * 0.62, img, layout, "top");
-}
-
-function alignFor(layout: LayoutSpec): "left" | "center" {
-  return layout.deviceAlign < -0.3 ? "left" : "center";
-}
-
-function pickModel(opts: RenderOptions): DeviceModel {
-  const deviceStyle = opts.slide.device.style;
-  const byStyle: Record<string, string> = {
-    iphone: "iphone-16-pro",
-    android: "pixel-9",
-    ipad: "ipad-pro-13",
-    mac: "macbook",
-    frameless: "iphone-16-pro"
-  };
-  return getDevice(byStyle[deviceStyle] ?? "iphone-16-pro");
-}
-
-function drawDevice(
-  ctx: Ctx,
-  opts: RenderOptions,
-  model: DeviceModel,
-  x: number, y: number, w: number, h: number,
-  img: Awaited<ReturnType<ImageLoader>> | null,
-  layout: LayoutSpec,
-  anchor: string
-) {
-  if (!img) {
-    // Placeholder device
-    ctx.fillStyle = rgba(opts.theme.palette.fg, 0.08);
-    roundRect(ctx, x, y, w, h, w * 0.08);
-    ctx.fill();
-    return;
-  }
-  // Scale device to fit and apply deviceScale
-  const scale = layout.deviceScale;
-  let dw = w * scale, dh = h * scale;
-  // Preserve aspect
-  const targetAspect = model.aspect;
-  if (dw / dh > targetAspect) { dw = dh * targetAspect; } else { dh = dw / targetAspect; }
-
-  let dx = x + (w - dw) / 2;
-  let dy = y + (h - dh) / 2;
-  if (anchor === "top") dy = y;
-  if (anchor === "bottom") dy = y + h - dh;
-
-  // Align
-  dx += layout.deviceAlign * w * 0.35;
-
-  ctx.save();
-  if (layout.tilt) {
-    const cx = dx + dw / 2, cy = dy + dh / 2;
-    ctx.translate(cx, cy);
-    ctx.rotate((layout.tilt * Math.PI) / 180);
-    ctx.translate(-cx, -cy);
-  }
-
-  if (model.style === "mac") {
-    const f = drawMacFrame(ctx, dx, dy, dw, dh, opts.theme, (dw / 1000) * model.shadowPx);
-    drawScreenContent(ctx, f, img, opts.slide.device.zoom, opts.slide.device.offsetY);
-  } else if (model.style === "frameless") {
-    ctx.save();
-    roundRect(ctx, dx, dy, dw, dh, dw * 0.06);
-    ctx.clip();
-    drawScreenContent(ctx, { outer: { x: dx, y: dy, w: dw, h: dh }, screen: { x: dx, y: dy, w: dw, h: dh }, model }, img, opts.slide.device.zoom, opts.slide.device.offsetY);
-    ctx.restore();
-  } else {
-    const f = deviceFrame(ctx, dx, dy, dw, dh, model, (dw / 1000) * model.shadowPx);
-    drawScreenContent(ctx, f, img, opts.slide.device.zoom, opts.slide.device.offsetY);
-    drawNotch(ctx, f, opts.theme);
-  }
   ctx.restore();
 }
 
 /* ── public API ───────────────────────────────────────────────────────── */
 
-/** Render a full request to a context (used by web + MCP + CLI). */
 export async function renderToContext(
   ctx: Ctx,
   req: RenderRequest,

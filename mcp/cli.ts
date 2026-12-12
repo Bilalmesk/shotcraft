@@ -36,7 +36,13 @@ function args(): { cmd: string; flags: Record<string, string> } {
   return { cmd, flags };
 }
 
-function buildSlide(theme: Theme, headline: string, sub: string | undefined, eyebrow: string | undefined, screenshot: string | undefined, images: ScreenshotImage[]): Slide {
+interface SlideOpts {
+  device?: Slide["device"]["style"];
+  model?: string;
+  composition?: Slide["layout"]["composition"];
+}
+
+function buildSlide(theme: Theme, headline: string, sub: string | undefined, eyebrow: string | undefined, screenshot: string | undefined, images: ScreenshotImage[], opts: SlideOpts = {}): Slide {
   let imageId: string | undefined;
   if (screenshot) {
     imageId = "img_0";
@@ -47,10 +53,11 @@ function buildSlide(theme: Theme, headline: string, sub: string | undefined, eye
     imageId,
     text: { headline, subheadline: sub, eyebrow },
     background: { ...theme.background },
-    device: { style: "iphone", shadow: 1, zoom: 1, offsetY: 0 },
+    device: { style: opts.device ?? "iphone", model: opts.model, shadow: 1, zoom: 1, offsetY: 0 },
     layout: {
-      textPlacement: "top",
-      deviceAlign: 0,
+      composition: opts.composition ?? theme.layout.composition,
+      textPlacement: theme.layout.textPlacement ?? "top",
+      deviceAlign: theme.layout.deviceAlign ?? 0,
       deviceScale: theme.layout.deviceScale ?? 0.9,
       tilt: theme.layout.tilt ?? 0
     }
@@ -74,7 +81,11 @@ async function cmdRender(flags: Record<string, string>) {
   const theme = getTheme(flags.theme ?? "midnight-pro");
   const headline = flags.headline ?? "Your headline here";
   const images: ScreenshotImage[] = [];
-  const slide = buildSlide(theme, headline, flags.sub, flags.eyebrow, flags.screenshot, images);
+  const slide = buildSlide(theme, headline, flags.sub, flags.eyebrow, flags.screenshot, images, {
+    device: flags.device as SlideOpts["device"],
+    model: flags.model,
+    composition: flags.composition as SlideOpts["composition"]
+  });
 
   const sizeIds = (flags.sizes ?? "iphone-6.9").split(",").map((s) => s.trim());
   const targets = sizeIds.map((id) => findTarget(id)).filter(Boolean) as NonNullable<ReturnType<typeof findTarget>>[];
@@ -101,7 +112,15 @@ interface DeckFile {
   theme: string;
   appName?: string;
   sizes?: string[];
-  slides: { headline: string; subheadline?: string; eyebrow?: string; screenshotPath?: string }[];
+  slides: {
+    headline: string;
+    subheadline?: string;
+    eyebrow?: string;
+    screenshotPath?: string;
+    device?: Slide["device"]["style"];
+    model?: string;
+    composition?: Slide["layout"]["composition"];
+  }[];
 }
 
 async function cmdDeck(flags: Record<string, string>) {
@@ -112,7 +131,11 @@ async function cmdDeck(flags: Record<string, string>) {
   const theme = getTheme(deck.theme);
   const images: ScreenshotImage[] = [];
   const slides = deck.slides.map((s, i) => {
-    const sl = buildSlide(theme, s.headline, s.subheadline, s.eyebrow, s.screenshotPath, images);
+    const sl = buildSlide(theme, s.headline, s.subheadline, s.eyebrow, s.screenshotPath, images, {
+      device: s.device,
+      model: s.model,
+      composition: s.composition
+    });
     if (s.screenshotPath) sl.imageId = `img_${i}`;
     return sl;
   });
@@ -150,7 +173,7 @@ async function cmdHelp() {
 
   shotcraft themes
   shotcraft sizes
-  shotcraft render --theme <id> --headline "..." [--sub "..."] [--eyebrow "NEW"] [--screenshot ./home.png] [--sizes iphone-6.9,play-phone] [--out ./out]
+  shotcraft render --theme <id> --headline "..." [--sub "..."] [--eyebrow "NEW"] [--screenshot ./home.png] [--device iphone|android|ipad|mac] [--model iphone-16-pro-max] [--composition split|hero|editorial|store|overlay|minimal] [--sizes iphone-6.9,play-phone] [--out ./out]
   shotcraft deck --file deck.json [--out ./out]
 
 Everything renders locally with the same engine as the web studio and the MCP server.`);

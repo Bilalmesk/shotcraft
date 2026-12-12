@@ -4,8 +4,9 @@
  */
 
 import type { Store, EditorState } from "./store.js";
-import type { Slide } from "../core/types.js";
+import type { Slide, Platform } from "../core/types.js";
 import { getTheme } from "../core/themes.js";
+import { getDevicesByPlatform } from "../core/devices.js";
 import { COPY_FORMULAS, EYEBROW_IDEAS } from "../core/copy.js";
 import { el } from "./util.js";
 import { icon, field, textInput, textArea, range, select, checkbox, openModal } from "./ui.js";
@@ -159,6 +160,24 @@ function paintDesign(root: HTMLElement, store: Store, slide: Slide) {
     store.patchSlide((s) => ({ ...s, background: { ...s.background, decorate: v } })); onRerender();
   });
 
+  const comps = [
+    ["split", "Split"],
+    ["hero", "Hero"],
+    ["editorial", "Editorial"],
+    ["store", "Store"],
+    ["overlay", "Overlay"],
+    ["minimal", "Minimal"]
+  ] as const;
+  const currentComp = slide.layout.composition ?? theme.layout.composition ?? "split";
+  const composition = el("div", { class: "chip-row" });
+  for (const [id, label] of comps) {
+    const c = el("button", { class: "chip", type: "button", "aria-pressed": String(currentComp === id) }, label);
+    c.addEventListener("click", () => {
+      store.patchSlide((s) => ({ ...s, layout: { ...s.layout, composition: id } })); onRerender();
+    });
+    composition.append(c);
+  }
+
   const placement = el("div", { class: "chip-row" });
   for (const p of ["top", "bottom", "left", "right", "center-overlay", "behind"] as const) {
     const c = el("button", { class: "chip", type: "button", "aria-pressed": String(slide.layout.textPlacement === p) }, p);
@@ -172,14 +191,19 @@ function paintDesign(root: HTMLElement, store: Store, slide: Slide) {
     el("div", { class: "field-label" }, "Theme", el("span", { class: "val" }, theme.name)),
     el("p", { class: "hint", style: "margin-top:0" }, theme.blurb),
     el("div", { class: "divider" }),
+    el("div", { class: "field-label" }, "Composition"),
+    composition,
+    el("div", { class: "divider" }),
     field("Background", bgKind),
     field("Color 1", c1),
     field("Color 2", c2),
     el("div", { class: "field" }, labelWith("Gradient angle", angle.label), angle.el),
     decorate,
-    el("div", { class: "divider" }),
-    el("div", { class: "field-label" }, "Text placement"),
-    placement
+    ...(currentComp === "split" ? [
+      el("div", { class: "divider" }),
+      el("div", { class: "field-label" }, "Text placement"),
+      placement
+    ] : [])
   );
 }
 
@@ -194,12 +218,18 @@ function colorField(value: string, onChange: (v: string) => void): HTMLElement {
 }
 
 function labelWith(text: string, valEl: HTMLElement): HTMLElement {
-  const l = el("span", {});
+  const l = el("label", {});
   l.append(document.createTextNode(text), valEl);
   return l;
 }
 
 /* ── Device ────────────────────────────────────────────────────────── */
+
+function stylePlatform(style: Slide["device"]["style"]): Platform {
+  if (style === "mac") return "mac";
+  if (style === "android") return "android";
+  return "ios";
+}
 
 function paintDevice(root: HTMLElement, store: Store, slide: Slide) {
   const style = select(
@@ -211,8 +241,27 @@ function paintDevice(root: HTMLElement, store: Store, slide: Slide) {
       { value: "frameless", label: "Frameless (rounded)" }
     ],
     slide.device.style,
-    (v) => { store.patchSlide((s) => ({ ...s, device: { ...s.device, style: v as Slide["device"]["style"] } })); onRerender(); }
+    (v) => {
+      const next = v as Slide["device"]["style"];
+      store.patchSlide((s) => {
+        const keep = s.device.model && getDevicesByPlatform(stylePlatform(next)).some((d) => d.id === s.device.model && d.style === next);
+        return { ...s, device: { ...s.device, style: next, model: keep ? s.device.model : undefined } };
+      });
+      onRerender();
+    }
   );
+
+  // Exact model silhouettes — every phone in the catalog is reachable here.
+  const models = slide.device.style === "frameless" ? [] : getDevicesByPlatform(stylePlatform(slide.device.style)).filter((d) => d.style === slide.device.style);
+  const defaultModel = models[0]?.id ?? "";
+  const modelList = [...models.map((m) => ({ value: m.id, label: m.name }))];
+
+  const model = models.length > 1
+    ? select(modelList, slide.device.model ?? defaultModel, (v) => {
+        store.patchSlide((s) => ({ ...s, device: { ...s.device, model: v } }));
+        onRerender();
+      })
+    : null;
 
   const scale = range(0.5, 1, 0.01, slide.layout.deviceScale, (v) => {
     store.patchSlide((s) => ({ ...s, layout: { ...s.layout, deviceScale: v } })); onRerender();
@@ -240,6 +289,7 @@ function paintDevice(root: HTMLElement, store: Store, slide: Slide) {
 
   root.append(
     field("Frame", style),
+    ...(model ? [field("Model", model)] : []),
     el("div", { class: "divider" }),
     el("div", { class: "field" }, labelWith("Size", scale.label), scale.el),
     el("div", { class: "field" }, labelWith("Horizontal", align.label), align.el),

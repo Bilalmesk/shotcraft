@@ -243,7 +243,8 @@ function openAbout() {
     el("div", { class: "field-label" }, "What's inside"),
     el("ul", { style: "margin:0;padding-left:18px;line-height:1.8;color:var(--fg-muted)" },
       el("li", {}, `${THEMES.length} parametric themes across 10 vibes`),
-      el("li", {}, "Accurate device frames for iPhone, Android, iPad and Mac"),
+      el("li", {}, "Six compositions — split, hero, editorial, store, overlay, minimal"),
+      el("li", {}, "True-to-life frames: iPhone 16 Pro Max to SE, Pixel, Galaxy, iPad, MacBook"),
       el("li", {}, "Every current store size for iOS, Google Play and Mac"),
       el("li", {}, "Batch ZIP export with localized sets"),
       el("li", {}, "An MCP server so AI agents can generate screenshots too")

@@ -51,6 +51,8 @@ export type DeviceStyle =
 
 export interface DeviceSpec {
   style: DeviceStyle;
+  /** Optional exact model id from the device catalog (e.g. "iphone-16-pro-max"). */
+  model?: string;
   /** 0..2, screen glow/shadow intensity. */
   shadow: number;
   /** Screenshot zoom inside the device (1 = fit). */
@@ -68,6 +70,8 @@ export interface LayoutSpec {
   deviceScale: number;
   /** Device tilt in degrees (perspective feel). */
   tilt: number;
+  /** Composition mode: split | hero | editorial | store | overlay | minimal. */
+  composition?: "split" | "hero" | "editorial" | "store" | "overlay" | "minimal";
 }
 
 export interface Slide {

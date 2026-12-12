@@ -396,6 +396,7 @@ a { color: inherit; }
   margin-bottom: var(--s-2);
 }
 .field-label .val { color: var(--fg); text-transform: none; letter-spacing: 0; }
+.field > label .val { color: var(--fg); text-transform: none; letter-spacing: 0; font-variant-numeric: tabular-nums; }
 
 .input, .textarea, .select {
   width: 100%;

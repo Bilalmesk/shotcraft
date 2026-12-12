@@ -1,5 +1,5 @@
 /**
- * Theme gallery: 32 parametric themes shown as live canvas previews, filterable
+ * Theme gallery: 39 parametric themes shown as live canvas previews, filterable
  * by vibe. Selecting one applies it project-wide.
  */
 
