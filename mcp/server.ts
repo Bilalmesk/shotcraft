@@ -69,11 +69,14 @@ function buildSlide(input: z.infer<typeof slideSchema>, theme: Theme, index: num
     images.push({ id, name: input.screenshotPath.split(/[\\/]/).pop() ?? id, src: input.screenshotPath, width: 0, height: 0 });
     imageId = id;
   }
+  // An eyebrow that repeats the headline prints the same word twice on the
+  // poster; the headline wins and the eyebrow is dropped.
+  const eyebrow = input.eyebrow && input.eyebrow.trim().toLowerCase() === input.headline.trim().toLowerCase() ? undefined : input.eyebrow;
   const layoutMerge = { ...theme.layout, ...(input.layout ?? {}) };
   return {
     id: `slide_${index}_${Math.random().toString(36).slice(2, 7)}`,
     imageId,
-    text: { headline: input.headline, subheadline: input.subheadline, eyebrow: input.eyebrow },
+    text: { headline: input.headline, subheadline: input.subheadline, eyebrow },
     background: { ...theme.background, ...(input.background ?? {}) } as Slide["background"],
     device: { style: "iphone", shadow: 1, zoom: 1, offsetY: 0, ...(input.device ?? {}) },
     layout: {
@@ -222,7 +225,7 @@ server.registerTool(
           const meta = images.find((m) => m.id === slide.imageId)!;
           image = await loadImageMeta(meta);
         }
-        const png = await renderToPng({ slide, theme: th, width: target.width, height: target.height, image });
+        const png = await renderToPng({ slide, theme: th, width: target.width, height: target.height, image, stamp: "made with shotcraft MCP" });
         const file = join(sub, `${String(i + 1).padStart(2, "0")}-${safeName(slide.text.headline)}.png`);
         await writeFile(file, png);
         written.push(file);
@@ -269,7 +272,7 @@ server.registerTool(
     let image: ScreenshotImage | undefined;
     if (slide.imageId) image = await loadImageMeta(images[0]!);
 
-    const png = await renderToPng({ slide, theme: th, width: W, height: H, image });
+    const png = await renderToPng({ slide, theme: th, width: W, height: H, image, stamp: "made with shotcraft MCP" });
     const outPath = resolve(out);
     await mkdir(dirname(outPath), { recursive: true });
     await writeFile(outPath, png);

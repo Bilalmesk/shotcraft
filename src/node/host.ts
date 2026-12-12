@@ -4,7 +4,7 @@
  * the browser editor.
  */
 
-import { Image, createCanvas, GlobalFonts } from "@napi-rs/canvas";
+import { Image, createCanvas, GlobalFonts, loadImage } from "@napi-rs/canvas";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,15 +64,16 @@ export function nodeImageLoader(): ImageLoader {
   return async (src: string) => {
     let img = cache.get(src);
     if (!img) {
+      // loadImage waits for the decode. Setting .src leaves width and height at
+      // zero until the decode finishes, and the device then draws nothing: that
+      // is why every exported screenshot had a black screen inside the phone.
       if (src.startsWith("data:")) {
         const comma = src.indexOf(",");
         const b64 = src.slice(comma + 1);
-        img = new Image();
-        img.src = Buffer.from(b64, "base64");
+        img = await loadImage(Buffer.from(b64, "base64") as never);
       } else {
         const p = isAbsolute(src) ? src : resolve(src);
-        img = new Image();
-        img.src = p;
+        img = await loadImage(p as never);
       }
       cache.set(src, img);
     }
@@ -93,10 +94,29 @@ export interface NodeRenderInput {
   width: number;
   height: number;
   image?: ScreenshotImage;
+  /** Small mark naming the tool that produced the image, drawn in the corner. */
+  stamp?: string;
+}
+
+/** Load a screenshot file into a canvas image the renderer can draw. The MCP
+ * server and the CLI both used to hand the renderer a plain {src, width: 0}
+ * record, which is not drawable, so the device was painted empty. */
+export async function loadNodeImage(src: string): Promise<Image> {
+  // The Image object decodes asynchronously: setting src leaves width and
+  // height at zero until it finishes, and the renderer then draws nothing.
+  // loadImage waits for the decode.
+  const source = src.startsWith("data:")
+    ? Buffer.from(src.slice(src.indexOf(",") + 1), "base64")
+    : (isAbsolute(src) ? src : resolve(src));
+  return loadImage(source as never);
 }
 
 export async function renderToPng(input: NodeRenderInput): Promise<Buffer> {
   if (!fontsReady) registerFonts();
+  let image = input.image;
+  if (image && image.src && (!image.width || !image.height)) {
+    image = (await loadNodeImage(image.src)) as unknown as ScreenshotImage;
+  }
   const canvas = createCanvas(input.width, input.height);
   const ctx = canvas.getContext("2d") as unknown as Ctx;
   await renderSlide({
@@ -105,11 +125,42 @@ export async function renderToPng(input: NodeRenderInput): Promise<Buffer> {
     height: input.height,
     slide: input.slide,
     theme: input.theme,
-    image: input.image,
+    image,
     loader,
     fonts
   });
+  if (input.stamp) drawStamp(ctx, input.width, input.height, input.stamp);
   return canvas.toBuffer("image/png");
+}
+
+/** A set has to be identifiable on sight, so every image carries the name of
+ * the tool that made it. A dark pill keeps it legible on light and dark art
+ * without touching the composition. */
+function drawStamp(ctx: Ctx, width: number, height: number, text: string) {
+  const size = Math.max(14, Math.round(width * 0.017));
+  const padX = size * 0.6;
+  const padY = size * 0.42;
+  ctx.save();
+  ctx.font = `${size}px "Inter", sans-serif`;
+  const w = ctx.measureText(text).width + padX * 2;
+  const h = size + padY * 2;
+  const x = width - w - width * 0.03;
+  const y = height - h - height * 0.014;
+  const r = h / 2;
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+  ctx.fillStyle = "rgba(0,0,0,0.55)";
+  ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x + padX, y + h / 2);
+  ctx.restore();
 }
 
 export { createCanvas };
