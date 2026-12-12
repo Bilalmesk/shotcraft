@@ -147,7 +147,7 @@ function trimSystemBar(img: Image): ScreenshotImage {
   }
   const strip = h - cut;
   // A nav bar is a thin band, not the whole lower screen.
-  if (strip < h * 0.015 || strip > h * 0.14) return canvas as unknown as ScreenshotImage;
+  if (strip < h * 0.015 || strip > h * 0.14) return { id: "screen", name: "", src: canvas.toDataURL("image/png"), width: w, height: h };
   // The same capture carries the phone's status bar along the top. The frame
   // draws its own status area, so that band goes too.
   // The band is found by its content, not by a fixed height: a strip with a
