@@ -945,6 +945,60 @@ function drawText(
 function drawDecoration(ctx: Ctx, kind: string, w: number, h: number, theme: Theme, rnd: () => number) {
   const p = theme.palette;
   switch (kind) {
+    case "tidal-lines": {
+      ctx.lineWidth = w * 0.0018;
+      for (let i = 0; i < 32; i++) {
+        const y = h * (0.38 + i * 0.018);
+        ctx.strokeStyle = rgba(p.accent, 0.22 + 0.12 * Math.cos(i / 5));
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.bezierCurveTo(w * 0.3, y - h * 0.32, w * 0.65, h * (1.1 - i * 0.02), w, y - h * 0.09);
+        ctx.stroke();
+      }
+      break;
+    }
+    case "eclipse": {
+      const r = Math.min(w, h) * 0.44;
+      for (let i = 0; i < 9; i++) {
+        ctx.beginPath();
+        ctx.arc(w * 0.64, h * 0.57, r * (1 + i * 0.055), 0, Math.PI * 2);
+        if (i === 0) {
+          ctx.fillStyle = rgba(p.accent, 0.21);
+          ctx.fill();
+        }
+        ctx.lineWidth = r * 0.005;
+        ctx.strokeStyle = rgba(p.accent, 0.52 - i * 0.055);
+        ctx.stroke();
+      }
+      break;
+    }
+    case "terraces": {
+      for (let i = 0; i < 5; i++) {
+        const y = h * (0.45 + i * 0.115);
+        ctx.fillStyle = rgba(i % 2 ? (p.decor ?? p.bg2) : p.accent, 0.28);
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.bezierCurveTo(w * 0.32, y + h * 0.25, w * 0.72, y - h * 0.26, w, y - h * 0.08);
+        ctx.lineTo(w, h);
+        ctx.lineTo(0, h);
+        ctx.fill();
+      }
+      break;
+    }
+    case "race-stripes": {
+      ctx.fillStyle = rgba(p.accent, 0.38);
+      for (const offset of [0, 0.13, 0.18]) {
+        const y = h * (0.68 + offset);
+        const thickness = h * (offset === 0 ? 0.1 : 0.025);
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y - h * 0.37);
+        ctx.lineTo(w, y - h * 0.37 + thickness);
+        ctx.lineTo(0, y + thickness);
+        ctx.fill();
+      }
+      break;
+    }
     case "grid-fine": {
       ctx.strokeStyle = rgba(p.fg, 0.05);
       ctx.lineWidth = w * 0.0008;

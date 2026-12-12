@@ -1,5 +1,5 @@
 /**
- * Self-check: renders a small matrix of themes and sizes and verifies the
+ * Self-check: renders a matrix of themes and sizes and verifies the
  * output is a valid, non-blank PNG. Used by CI and humans.
  */
 
@@ -24,8 +24,8 @@ async function main() {
   console.log("Fonts:", reg.ok ? reg.dir : "NOT FOUND (text will use fallback)");
 
   let failures = 0;
-  const subset = THEMES.slice(0, 6);
-  for (const theme of subset) {
+  if (new Set(THEMES.map(t => t.id)).size !== THEMES.length) throw new Error("Duplicate theme ID");
+  for (const theme of THEMES) {
     for (const [w, h, label] of [[1320, 2868, "iphone-6.9"], [1080, 1920, "play-phone"], [1024, 500, "feature"]] as const) {
       const png = await renderToPng({
         slide: { ...sampleSlide("Track every train, live", "NEW"), background: { ...theme.background } },
@@ -34,13 +34,14 @@ async function main() {
       });
       const okMagic = png.subarray(0, 4).equals(PNG_MAGIC);
       const notBlank = png.length > 5000;
-      const status = okMagic && notBlank ? "ok " : "FAIL";
+      const dimensions = png.readUInt32BE(16) === w && png.readUInt32BE(20) === h;
+      const status = dimensions && okMagic && notBlank ? "ok " : "FAIL";
       if (status === "FAIL") failures++;
       console.log(`[${status}] ${theme.id.padEnd(18)} ${label.padEnd(14)} ${w}×${h}  ${(png.length / 1024).toFixed(0)}KB`);
     }
   }
 
-  console.log(`\n${subset.length * 3} renders, ${failures} failures.`);
+  console.log(`\n${THEMES.length * 3} renders, ${failures} failures.`);
   if (failures > 0) process.exit(1);
 }
 

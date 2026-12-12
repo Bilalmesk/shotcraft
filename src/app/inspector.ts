@@ -8,6 +8,7 @@ import type { Slide, Platform } from "../core/types.js";
 import { getTheme } from "../core/themes.js";
 import { getDevicesByPlatform } from "../core/devices.js";
 import { COPY_FORMULAS, EYEBROW_IDEAS } from "../core/copy.js";
+import { fileToImage } from "./images.js";
 import { el } from "./util.js";
 import { icon, field, textInput, textArea, range, select, checkbox, openModal } from "./ui.js";
 
@@ -348,7 +349,6 @@ function paintAssets(root: HTMLElement, store: Store, slide: Slide, state: Edito
     const inp = el("input", { type: "file", accept: "image/png,image/jpeg", multiple: "true" }) as HTMLInputElement;
     inp.addEventListener("change", () => {
       void (async () => {
-        const { fileToImage } = await import("./images.js");
         const files = Array.from(inp.files ?? []);
         const made = [];
         for (const f of files) made.push(await fileToImage(f));

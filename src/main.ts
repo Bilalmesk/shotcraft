@@ -48,7 +48,7 @@ nameInput.addEventListener("input", () => store.patchProject({ name: nameInput.v
 
 const themeBtn = el("button", { class: "btn", type: "button" }, icon("palette", 16), "Themes");
 themeBtn.addEventListener("click", () => {
-  openThemeGallery(store.get().project.themeId, (id) => {
+  openThemeGallery(store.get(), (id) => {
     store.patchProject(applyTheme(store.get().project, id));
     schedule();
     toast(`“${getTheme(id).name}” applied`);
@@ -263,6 +263,7 @@ function openAbout() {
 /* ── Keyboard shortcuts ────────────────────────────────────────────── */
 
 document.addEventListener("keydown", (e) => {
+  if (document.querySelector("#modal-root .modal")) return;
   const tag = (e.target as HTMLElement)?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
   const s = store.get();

@@ -2,7 +2,7 @@
 
 **App Store & Google Play screenshot studio.** Design pixel-perfect store screenshots in your browser, then export every store size as a zip — no account, no backend, no uploads.
 
-- **39 parametric themes** across 10 vibes (minimal, dark, neon, editorial, retro, pastel, corporate…)
+- **55 parametric themes** across 10 vibes (minimal, dark, neon, editorial, retro, pastel, corporate…)
 - **Six frame compositions** — split, hero, editorial, store, overlay, minimal — so decks don't all look like the same template
 - **Every store size**: iPhone 6.9″ (required), iPad 13″ (required), iPhone 6.5″, Mac, Google Play phone/tablet/feature graphic
 - **True-to-life device frames**: nine models with per-model rails, buttons, islands, chins and decks — iPhone 16 Pro Max / Pro / 16 / SE, Pixel 9 Pro / 9, Galaxy S25, iPad Pro, MacBook
@@ -21,7 +21,7 @@ Most screenshot tools are locked behind SaaS subscriptions and give you a handfu
 | | ashots | ParthJadhav | Screenhance | ShotCraft |
 |---|---|---|---|---|
 | Runs locally | ✅ | ⚠️ Cloud | ❌ SaaS | ✅ |
-| Themes | ~4 | 18 (style-specific) | Paid gallery | **39 parametric** |
+| Themes | ~4 | 18 (style-specific) | Paid gallery | **55 parametric** |
 | All store sizes | Basic | Partial | All | **Every required size** |
 | Export zip | ✅ | ✅ | Paywalled | ✅ Free |
 | Agent usable (MCP) | ❌ | ❌ | ❌ | ✅ Native |
@@ -35,7 +35,7 @@ Most screenshot tools are locked behind SaaS subscriptions and give you a handfu
 Open the page, upload your app screenshots, write the copy, pick a theme, then:
 
 1. **Edit** each slide — headline, subheadline, eyebrow tag, screenshot position/zoom inside the device frame.
-2. **Theme** — switch between 39 themes; every one recolors, re-typographs and re-lays-out your deck instantly.
+2. **Themes** — preview your slide across 55 themes. Search by name, use case, or font, filter by style, and star favorites in this browser. Choose **Apply to deck** to update every slide, or press Escape to leave the deck unchanged.
 3. **Export** — pick the required store sizes (or every size) and download a single zip of store-ready PNGs.
 
 Keyboard: `←` / `→` move between slides; `Ctrl+E` opens export.
@@ -81,7 +81,7 @@ In your agent config (e.g. `opencode.json`), add:
 |---|---|
 | `generate_screenshots` | Render a full deck (all slides × all sizes) to PNG files on disk |
 | `render_slide` | Render one slide to a single PNG |
-| `list_themes` | Browse all 39 themes with ids |
+| `list_themes` | Browse all 55 themes with ids |
 | `list_sizes` | Every store size + required flags |
 | `list_devices` | Nine-model device catalog with hardware details |
 | `get_copy_ideas` | Headline formulas, eyebrow labels, 5-slide deck arc |
