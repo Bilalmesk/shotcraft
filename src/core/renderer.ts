@@ -85,6 +85,35 @@ export function readableOn(color: string, bg: string, min = 4.5): string {
   return contrastRatio("#000000", bg) >= contrastRatio("#ffffff", bg) ? "#000000" : "#ffffff";
 }
 
+/**
+ * The colour actually behind a band of the canvas, sampled from the pixels
+ * already painted. Contrast measured against the theme's declared background is
+ * a promise the renderer cannot keep: these cards put type on gradients, panels
+ * and washes, so the backdrop under the words is often a different colour from
+ * the palette's bg. Sampling is the only honest answer.
+ */
+function backdropUnder(ctx: any, x: number, y: number, w: number, h: number): string | null {
+  try {
+    const ix = Math.max(0, Math.floor(x));
+    const iy = Math.max(0, Math.floor(y));
+    const iw = Math.max(1, Math.floor(w));
+    const ih = Math.max(1, Math.floor(h));
+    const data = ctx.getImageData(ix, iy, iw, ih).data as Uint8ClampedArray;
+    const rows: [number, number, number][] = [];
+    const step = 4 * 13;
+    for (let i = 0; i + 2 < data.length; i += step) rows.push([data[i]!, data[i + 1]!, data[i + 2]!]);
+    if (!rows.length) return null;
+    rows.sort((a, b) => luminance(rgbToHex(a)) - luminance(rgbToHex(b)));
+    return rgbToHex(rows[Math.floor(rows.length / 2)]!);
+  } catch {
+    return null;
+  }
+}
+
+function rgbToHex(rgb: [number, number, number]): string {
+  return "#" + rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
+}
+
 export function luminance(hex: string): number {
   const [r, g, b] = hexToRgb(hex);
   return 0.299 * r + 0.587 * g + 0.114 * b;
@@ -864,7 +893,10 @@ function drawText(
 
   // Eyebrow
   if (text.eyebrow) {
-    ctx.fillStyle = readableOn(p.accent, p.bg);
+    // Contrast against the pixels actually behind the eyebrow, not against the
+    // palette's bg, which on a gradient card is not what the eye sees.
+    const under = backdropUnder(ctx, region.x, y - sizes.eyebrow, region.w, sizes.eyebrow * 1.9) ?? p.bg;
+    ctx.fillStyle = readableOn(p.accent, under, 6);
     ctx.font = fonts.get(dt.eyebrow.font, dt.eyebrow.weight, sizes.eyebrow);
     const es = (dt.eyebrow.case === "upper" || opts.case === "upper") ? text.eyebrow.toUpperCase() : text.eyebrow;
     letterSpacingText(ctx, es, dt.eyebrow.letterSpacing, alignX, y, align);
@@ -887,7 +919,9 @@ function drawText(
 
   // Subheadline
   if (text.subheadline) {
-    ctx.fillStyle = readableOn(p.fgMuted, p.bg);
+    const underSub =
+      backdropUnder(ctx, region.x, y, region.w, Math.max(sizes.sub, sizes.sub * 1.45 * Math.max(1, fit.subLines.length))) ?? p.bg;
+    ctx.fillStyle = readableOn(p.fgMuted, underSub, 6);
     ctx.font = fonts.get(dt.subheadline.font, dt.subheadline.weight, sizes.sub);
     for (const ln of fit.subLines) {
       letterSpacingText(ctx, ln, dt.subheadline.letterSpacing, alignX, y, align);
