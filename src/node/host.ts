@@ -111,11 +111,74 @@ export async function loadNodeImage(src: string): Promise<Image> {
   return loadImage(source as never);
 }
 
+/** A screenshot taken on Android carries the phone's own three-button nav bar
+ * along its bottom edge. Drawn inside an iPhone frame that bar becomes a
+ * second, contradictory piece of chrome, so it is cropped off before the
+ * screenshot goes into any device: the frame supplies the chrome. */
+function trimSystemBar(img: Image): ScreenshotImage {
+  const w = img.width, h = img.height;
+  const canvas = createCanvas(w, h);
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(img as never, 0, 0);
+  const data = ctx.getImageData(0, 0, w, h).data;
+  const at = (x: number, y: number) => ((y * w + x) * 4) | 0;
+  const rowUniform = (y: number, ref: number[]) => {
+    let same = 0, total = 0;
+    for (let x = 0; x < w; x += 3) {
+      const i = at(x, y);
+      total++;
+      if (Math.abs(data[i]! - ref[0]!) < 6 && Math.abs(data[i + 1]! - ref[1]!) < 6 && Math.abs(data[i + 2]! - ref[2]!) < 6) same++;
+    }
+    return same / total >= 0.9;
+  };
+  const lastY = h - 1;
+  const counts = new Map<string, { n: number; c: number[] }>();
+  for (let x = 0; x < w; x += 2) {
+    const i = at(x, lastY);
+    const key = `${data[i]},${data[i + 1]},${data[i + 2]}`;
+    const e = counts.get(key) ?? { n: 0, c: [data[i]!, data[i + 1]!, data[i + 2]!] };
+    e.n++; counts.set(key, e);
+  }
+  let ref = [0, 0, 0], best = -1;
+  for (const e of counts.values()) if (e.n > best) { best = e.n; ref = e.c; }
+  let cut = h;
+  for (let y = h - 1; y > h * 0.85; y--) {
+    if (rowUniform(y, ref)) cut = y; else break;
+  }
+  const strip = h - cut;
+  // A nav bar is a thin band, not the whole lower screen.
+  if (strip < h * 0.015 || strip > h * 0.14) return canvas as unknown as ScreenshotImage;
+  // The same capture carries the phone's status bar along the top. The frame
+  // draws its own status area, so that band goes too.
+  let top = 0;
+  {
+    const countsTop = new Map<string, { n: number; c: number[] }>();
+    for (let x = 0; x < w; x += 2) {
+      const i = at(x, 0);
+      const key = `${data[i]},${data[i + 1]},${data[i + 2]}`;
+      const e = countsTop.get(key) ?? { n: 0, c: [data[i]!, data[i + 1]!, data[i + 2]!] };
+      e.n++; countsTop.set(key, e);
+    }
+    let refTop = [0, 0, 0], bestTop = -1;
+    for (const e of countsTop.values()) if (e.n > bestTop) { bestTop = e.n; refTop = e.c; }
+    let start = 0;
+    for (let y = 0; y < h * 0.08; y++) {
+      if (rowUniform(y, refTop)) start = y + 1; else break;
+    }
+    if (start > h * 0.015 && start < h * 0.08) top = start;
+  }
+  const out = createCanvas(w, cut - top);
+  out.getContext("2d").drawImage(canvas as never, 0, -top);
+  // The renderer draws the screenshot through the loader by src, so the cropped
+  // pixels travel as a data URL rather than as a canvas object.
+  return { src: `data:image/png;base64,${out.toBuffer("image/png").toString("base64")}`, width: w, height: cut - top } as unknown as ScreenshotImage;
+}
+
 export async function renderToPng(input: NodeRenderInput): Promise<Buffer> {
   if (!fontsReady) registerFonts();
   let image = input.image;
   if (image && image.src && (!image.width || !image.height)) {
-    image = (await loadNodeImage(image.src)) as unknown as ScreenshotImage;
+    image = trimSystemBar(await loadNodeImage(image.src));
   }
   const canvas = createCanvas(input.width, input.height);
   const ctx = canvas.getContext("2d") as unknown as Ctx;

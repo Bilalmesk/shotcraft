@@ -453,7 +453,7 @@ const duotone = T(
   "gradient",
   "Single-hue duotone wash over everything. Photo-led products.",
   { bg: "#1B3A5C", bg2: "#2C5F8A", fg: "#F0F7FF", fgMuted: "#A7C3DC", accent: "#7FD1FF", onAccent: "#0E2A47", frameColor: "#F0F7FF", decor: "#3E6E9E" },
-  ["rays", "noise", "glow-accent-soft"],
+  ["noise", "glow-accent-soft"],
   { textPlacement: "top", deviceScale: 0.9 },
   { headline: "Archivo Black", body: "Inter", accent: "Space Grotesk" },
   "upper"
