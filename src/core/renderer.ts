@@ -711,20 +711,36 @@ function letterSpacingText(ctx: Ctx, text: string, spacing: number, x: number, y
   ctx.textAlign = prevAlign;
 }
 
-function wrapText(ctx: Ctx, text: string, maxWidth: number): string[] {
+/** Wrap to the line box the renderer actually draws into: it counts the
+ * letter spacing, and it breaks a single word that is wider than the box
+ * (at its hyphens, then by characters) instead of letting it run off the
+ * poster. Returns lines that all fit. */
+function wrapSpaced(ctx: Ctx, text: string, maxWidth: number, gap: number): string[] {
   const words = text.split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [""];
-  const lines: string[] = [];
+  if (!words.length) return [""];
+  const fits = (s: string) => measureSpaced(ctx, s, gap) <= maxWidth;
+  const out: string[] = [];
   let cur = "";
+  const flush = () => { if (cur) { out.push(cur); cur = ""; } };
   for (const word of words) {
     const attempt = cur ? `${cur} ${word}` : word;
-    if (ctx.measureText(attempt).width > maxWidth && cur) {
-      lines.push(cur);
-      cur = word;
-    } else cur = attempt;
+    if (fits(attempt)) { cur = attempt; continue; }
+    flush();
+    if (fits(word)) { cur = word; continue; }
+    for (const part of word.split(/(?<=-)/)) {
+      const joined = cur ? `${cur}${part}` : part;
+      if (fits(joined)) { cur = joined; continue; }
+      flush();
+      let chunk = "";
+      for (const ch of part) {
+        if (chunk && !fits(chunk + ch)) { out.push(chunk); chunk = ch; }
+        else chunk += ch;
+      }
+      cur = chunk;
+    }
   }
-  if (cur) lines.push(cur);
-  return lines.length ? lines : [""];
+  flush();
+  return out.length ? out : [""];
 }
 
 function drawText(
@@ -756,11 +772,39 @@ function drawText(
   const shadow = opts.shadow ?? false;
   const base = opts.sizeBase ?? W;
   const k = opts.scale ?? 1;
-  const sizes = {
-    headline: base * 0.09 * k,
-    sub: base * 0.036 * k,
-    eyebrow: base * 0.024 * k
+  const build = (scale: number) => {
+    const sizes = {
+      headline: base * 0.09 * scale,
+      sub: base * 0.036 * scale,
+      eyebrow: base * 0.024 * scale
+    };
+    const hlCase0 = opts.case ?? dt.headline.case;
+    const hlText = hlCase0 === "upper" ? text.headline.toUpperCase() : text.headline;
+    ctx.font = fonts.get(dt.headline.font, dt.headline.weight, sizes.headline);
+    const hlLines = wrapSpaced(ctx, hlText, W, (dt.headline.letterSpacing ?? 0) * sizes.headline);
+    const subLines: string[] = [];
+    if (text.subheadline) {
+      ctx.font = fonts.get(dt.subheadline.font, dt.subheadline.weight, sizes.sub);
+      subLines.push(...wrapSpaced(ctx, text.subheadline, W, (dt.subheadline.letterSpacing ?? 0) * sizes.sub));
+    }
+    const height =
+      (text.eyebrow ? sizes.eyebrow * 1.9 : 0) +
+      hlLines.length * sizes.headline * 1.16 + sizes.headline * 0.12 +
+      subLines.length * sizes.sub * 1.45;
+    return { sizes, hlLines, subLines, height };
   };
+
+  // The block has to fit the box it was given: shrink the type until it does,
+  // rather than letting a long headline run into the device or off the poster.
+  // Every word stays: nothing is truncated and nothing is dropped.
+  const MIN_SCALE = 0.45;
+  let scale = k;
+  let fit = build(scale);
+  while (fit.height > region.h && scale > MIN_SCALE) {
+    scale = Math.max(MIN_SCALE, scale - 0.03);
+    fit = build(scale);
+  }
+  const sizes = fit.sizes;
   const alignX = align === "center" ? region.x + W / 2 : region.x;
   ctx.textAlign = align === "center" ? "center" : "left";
   ctx.textBaseline = "top";
@@ -783,13 +827,10 @@ function drawText(
     y += sizes.eyebrow * 1.9;
   }
 
-  // Headline — wrap to fit
+  // Headline — wrapped and fitted above
   ctx.fillStyle = p.fg;
   ctx.font = fonts.get(dt.headline.font, dt.headline.weight, sizes.headline);
-  const hlCase = opts.case ?? dt.headline.case;
-  const hl = hlCase === "upper" ? text.headline.toUpperCase() : text.headline;
-  const lines = wrapText(ctx, hl, W);
-  for (const ln of lines) {
+  for (const ln of fit.hlLines) {
     if (opts.outline) {
       ctx.strokeStyle = opts.outlineColor ?? "rgba(0,0,0,0.5)";
       ctx.lineWidth = opts.outlineWidth ?? W * 0.0015;
@@ -804,7 +845,7 @@ function drawText(
   if (text.subheadline) {
     ctx.fillStyle = p.fgMuted;
     ctx.font = fonts.get(dt.subheadline.font, dt.subheadline.weight, sizes.sub);
-    for (const ln of wrapText(ctx, text.subheadline, W)) {
+    for (const ln of fit.subLines) {
       letterSpacingText(ctx, ln, dt.subheadline.letterSpacing, alignX, y, align);
       y += sizes.sub * 1.45;
     }
