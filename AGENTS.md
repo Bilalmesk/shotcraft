@@ -20,6 +20,7 @@ public/fonts/    # self-hosted OLF fonts
 - Theme changes are pure data in `src/core/themes.ts` (39 themes). A theme is palette + typography + layout defaults + decoration names; the renderer composes.
 - Store sizes come from verified specs (`src/core/specs.ts`) — iPhone 6.9″ 1320×2868 and iPad 13″ 2064×2752 are required by Apple; sizes must match exactly.
 - `drawText` in `src/core/renderer.ts` fits its block to the box it is given: it wraps with the letter spacing it actually draws with, breaks a word that is wider than the box (at hyphens, then by character), and shrinks the type until the whole block fits the region height. A headline must never run into the device or off the poster, and nothing is ever truncated with an ellipsis: every word the author wrote stays on the slide.
+- Small text has to be readable: the eyebrow (accent) and the subheadline (muted ink) are drawn through `readableOn(colour, background)`, which returns the theme's own colour untouched when it already clears 4.5:1 and otherwise walks it toward black or white, whichever needs the smaller change, until it does. 15 of the 39 themes needed it; the other 24 render byte-identically. Never lower the floor, and never move the headline, the background or any other colour to fix a contrast problem.
 - `public/fonts/` is committed. Fonts load via FontFace (browser) / GlobalFonts.registerFromPath (Node).
 
 ## Useful commands

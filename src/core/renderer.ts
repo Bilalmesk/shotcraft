@@ -41,6 +41,50 @@ export function isDark(hex: string): boolean {
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.5;
 }
 
+/** WCAG relative luminance, the one contrast maths is defined on. */
+function relLuminance(hex: string): number {
+  const [r, g, b] = hexToRgb(hex).map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG contrast ratio between two hex colours, 1..21. */
+export function contrastRatio(a: string, b: string): number {
+  const la = relLuminance(a), lb = relLuminance(b);
+  const [hi, lo] = la > lb ? [la, lb] : [lb, la];
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** Small text has to be readable. Keep the theme's own colour unless it cannot
+ * clear the floor on its background, and then walk it toward black (light
+ * background) or white (dark background) in 2% steps until it does. A colour
+ * that already passes is returned byte-identical, so themes that read fine are
+ * untouched. Hue is preserved as far as the step allows; nothing else moves. */
+export function readableOn(color: string, bg: string, min = 4.5): string {
+  if (contrastRatio(color, bg) >= min) return color;
+  const walk = (target: string): string | null => {
+    for (let t = 0.02; t <= 1.0001; t += 0.02) {
+      const c = mix(color, target, t);
+      if (contrastRatio(c, bg) >= min) return c;
+    }
+    return null;
+  };
+  const dist = (c: string) => {
+    const A = hexToRgb(color), B = hexToRgb(c);
+    return Math.abs(A[0] - B[0]) + Math.abs(A[1] - B[1]) + Math.abs(A[2] - B[2]);
+  };
+  const dark = walk("#000000");
+  const light = walk("#ffffff");
+  // A mid-tone background can be unreachable for white and fine for black, so
+  // try both directions and keep whichever gets there with the smaller change.
+  if (dark && light) return dist(dark) <= dist(light) ? dark : light;
+  if (dark) return dark;
+  if (light) return light;
+  return contrastRatio("#000000", bg) >= contrastRatio("#ffffff", bg) ? "#000000" : "#ffffff";
+}
+
 export function luminance(hex: string): number {
   const [r, g, b] = hexToRgb(hex);
   return 0.299 * r + 0.587 * g + 0.114 * b;
@@ -820,7 +864,7 @@ function drawText(
 
   // Eyebrow
   if (text.eyebrow) {
-    ctx.fillStyle = p.accent;
+    ctx.fillStyle = readableOn(p.accent, p.bg);
     ctx.font = fonts.get(dt.eyebrow.font, dt.eyebrow.weight, sizes.eyebrow);
     const es = (dt.eyebrow.case === "upper" || opts.case === "upper") ? text.eyebrow.toUpperCase() : text.eyebrow;
     letterSpacingText(ctx, es, dt.eyebrow.letterSpacing, alignX, y, align);
@@ -843,7 +887,7 @@ function drawText(
 
   // Subheadline
   if (text.subheadline) {
-    ctx.fillStyle = p.fgMuted;
+    ctx.fillStyle = readableOn(p.fgMuted, p.bg);
     ctx.font = fonts.get(dt.subheadline.font, dt.subheadline.weight, sizes.sub);
     for (const ln of fit.subLines) {
       letterSpacingText(ctx, ln, dt.subheadline.letterSpacing, alignX, y, align);
@@ -1330,7 +1374,7 @@ function renderPortrait(
   if (comp === "minimal") {
     const f = place({ x: pad, y: H * 0.165, w: W - pad * 2, h: H * 0.63 }, scaleOf(layout, 0.98), 0, tilt);
     if (slide.text.eyebrow) {
-      ctx.fillStyle = p.accent;
+      ctx.fillStyle = readableOn(p.accent, p.bg);
       ctx.font = fonts.get(theme.defaultText.eyebrow.font, theme.defaultText.eyebrow.weight, W * 0.026);
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -1513,7 +1557,7 @@ function renderLandscape(
   if (comp === "minimal") {
     const f = place({ x: W * 0.44, y: H * 0.06, w: W * 0.52, h: H * 0.88 }, scaleOf(layout, 1), 1, tilt);
     if (slide.text.eyebrow) {
-      ctx.fillStyle = p.accent;
+      ctx.fillStyle = readableOn(p.accent, p.bg);
       ctx.font = fonts.get(theme.defaultText.eyebrow.font, theme.defaultText.eyebrow.weight, H * 0.026);
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
