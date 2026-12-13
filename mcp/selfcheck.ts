@@ -4,7 +4,7 @@
  */
 
 import { renderToPng, registerFonts } from "../src/node/host.js";
-import { THEMES } from "../src/core/themes.js";
+import { ADDITIONAL_THEMES, THEMES } from "../src/core/themes.js";
 import type { Slide } from "../src/core/types.js";
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
@@ -24,7 +24,8 @@ async function main() {
   console.log("Fonts:", reg.ok ? reg.dir : "NOT FOUND (text will use fallback)");
 
   let failures = 0;
-  const subset = THEMES.slice(0, 6);
+  const newIds = new Set(ADDITIONAL_THEMES.map((theme) => theme.id));
+  const subset = [...THEMES.slice(0, 6), ...THEMES.filter((theme) => newIds.has(theme.id))];
   for (const theme of subset) {
     for (const [w, h, label] of [[1320, 2868, "iphone-6.9"], [1080, 1920, "play-phone"], [1024, 500, "feature"]] as const) {
       const png = await renderToPng({

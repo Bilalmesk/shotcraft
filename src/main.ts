@@ -50,7 +50,7 @@ nameInput.addEventListener("input", () => store.patchProject({ name: nameInput.v
 
 const themeBtn = el("button", { class: "btn", type: "button" }, icon("palette", 16), "Themes");
 themeBtn.addEventListener("click", () => {
-  openThemeGallery(store.get().project.themeId, (id) => {
+  openThemeGallery(store.get(), (id) => {
     store.patchProject(applyTheme(store.get().project, id));
     schedule();
     toast(`“${getTheme(id).name}” applied`);
@@ -115,6 +115,8 @@ const rail = el("aside", { class: "panel left" },
 function renderRail(state: EditorState) {
   slidesList.replaceChildren();
   const rendered = targetSlides(state.project, getTarget(state.targetId));
+  const featureOnly = Boolean(state.project.direction && state.targetId === "play-feature");
+  addBtn.toggleAttribute("disabled", featureOnly);
   rail.querySelector(".slide-count")!.textContent = String(rendered.length);
   rendered.forEach((slide, i) => {
     const canvas = el("canvas") as HTMLCanvasElement;
@@ -146,7 +148,7 @@ function renderRail(state: EditorState) {
     );
     item.addEventListener("click", () => { store.update({ activeSlide: i }); schedule(); });
     wireDrag(item, i);
-    slidesList.append(el("div", { class: "slide-entry" }, item, actions));
+    slidesList.append(el("div", { class: "slide-entry" }, item, ...(featureOnly ? [] : [actions])));
     void renderThumb(canvas, state, i).catch((error) => toast((error as Error).message, true));
   });
 }
@@ -172,6 +174,7 @@ const stageWrap = el("div", { class: "stage-canvas" }, stageCanvas, guides);
 
 function renderGuides(state: EditorState) {
   guides.replaceChildren();
+  guidesToggle.setAttribute("aria-pressed", String(state.showGuides));
   if (!state.showGuides) return;
   guides.append(
     el("div", { class: "safe" }),
@@ -182,6 +185,11 @@ function renderGuides(state: EditorState) {
 
 const targets = allTargets();
 const platformSeg = el("div", { class: "seg", role: "group", "aria-label": "Device size" });
+const sizeSelect = el("select", { class: "select", "aria-label": "Store format" }) as HTMLSelectElement;
+for (const t of targets) sizeSelect.append(el("option", { value: t.id }, t.label));
+sizeSelect.addEventListener("change", () => {
+  store.update({ targetId: sizeSelect.value, activeSlide: sizeSelect.value === "play-feature" ? 0 : store.get().activeSlide });
+});
 
 function renderTargetSeg(state: EditorState) {
   platformSeg.replaceChildren();
@@ -200,17 +208,7 @@ function renderTargetSeg(state: EditorState) {
     b.addEventListener("click", () => { store.update({ targetId: first.id }); schedule(); });
     platformSeg.append(b);
   }
-  const sizeSelect = el("select", { class: "select", "aria-label": "Store format", style: "max-width:220px" }) as HTMLSelectElement;
-  for (const t of targets) {
-    const o = el("option", { value: t.id }, `${t.label} — ${t.width}×${t.height}`) as HTMLOptionElement;
-    if (t.id === state.targetId) o.selected = true;
-    sizeSelect.append(o as unknown as Node);
-  }
-  sizeSelect.addEventListener("change", () => {
-    store.update({ targetId: sizeSelect.value, activeSlide: sizeSelect.value === "play-feature" ? 0 : store.get().activeSlide });
-    schedule();
-  });
-  platformSeg.append(sizeSelect);
+  sizeSelect.value = state.targetId;
 }
 
 const guidesToggle = el("button", { class: "btn sm ghost", type: "button" }, icon("grid", 15), "Guides");
@@ -225,7 +223,9 @@ const reviewBtn = el("button", { class: "btn sm ghost", type: "button" }, icon("
 reviewBtn.addEventListener("click", () => openDeck(store));
 const fullBtn = el("button", { class: "btn sm ghost", type: "button" }, icon("eye", 15), "Full size");
 fullBtn.addEventListener("click", () => { void openFullPreview(store); });
-const stageBar = el("div", { class: "stage-bar" }, platformSeg, el("span", { style: "flex:1" }), reviewBtn, fullBtn, guidesToggle);
+const stageBar = el("div", { class: "stage-bar" },
+  el("div", { class: "stage-format" }, platformSeg, sizeSelect),
+  el("div", { class: "stage-actions" }, reviewBtn, fullBtn, guidesToggle));
 const stageFoot = el("div", { class: "stage-foot" });
 const stage = el("div", { class: "stage" },
   stageBar,
@@ -235,10 +235,12 @@ const stage = el("div", { class: "stage" },
 
 function renderStageChrome(state: EditorState) {
   const t = getTarget(state.targetId);
+  stageWrap.style.setProperty("--preview-ratio", String(t.width / t.height));
+  const count = targetSlides(state.project, t).length;
   stageFoot.replaceChildren(
     el("span", {}, `EXPORT ${t.width} × ${t.height}`),
     el("span", { style: "opacity:.5" }, "·"),
-    el("span", {}, `${state.project.slides.length} slides`),
+    el("span", {}, `${count} slide${count === 1 ? "" : "s"}`),
     el("span", { style: "flex:1" }),
     el("span", { class: "hint" }, state.project.direction ? "Auto Design" : getTheme(state.project.themeId).name)
   );
@@ -296,7 +298,7 @@ document.addEventListener("keydown", (e) => {
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
   const s = store.get();
   if (e.key === "ArrowLeft" && s.activeSlide > 0) { store.update({ activeSlide: s.activeSlide - 1 }); }
-  if (e.key === "ArrowRight" && s.activeSlide < s.project.slides.length - 1) { store.update({ activeSlide: s.activeSlide + 1 }); }
+  if (e.key === "ArrowRight" && s.activeSlide < targetSlides(s.project, getTarget(s.targetId)).length - 1) { store.update({ activeSlide: s.activeSlide + 1 }); }
   if (e.key === "e" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); openExportDialog(s); }
 });
 

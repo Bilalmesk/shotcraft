@@ -107,6 +107,7 @@ export interface DesignInput {
   count?: number;
   iconId?: string;
   firstBenefit?: string;
+  tone?: CreativeDirection["tone"];
   evidence?: CaptureEvidence[];
 }
 
@@ -133,7 +134,7 @@ function chooseLayout(visual: ReturnType<typeof mood>, index: number, hasRegion:
   return [...ADAPTIVE_LAYOUTS].sort((a, b) => scores[b] - scores[a])[0]!;
 }
 
-function backgroundLayers(composition: AdaptiveLayout, accent: string, index: number): BackgroundLayer[] {
+export function backgroundLayers(composition: AdaptiveLayout, accent: string, index: number): BackgroundLayer[] {
   switch (composition) {
     case "immersive":
       return [{ kind: "wash", color: accent, opacity: .30, region: { x: -.27, y: .41, w: 1.54, h: .78 } }];
@@ -144,6 +145,16 @@ function backgroundLayers(composition: AdaptiveLayout, accent: string, index: nu
     default:
       return [{ kind: "arc", color: accent, opacity: .21, region: { x: index % 2 ? -.26 : .19, y: .38, w: 1.06, h: .66 } }];
   }
+}
+
+function shortDescription(value?: string): string | undefined {
+  const text = value?.trim();
+  if (!text || text.length <= 125) return text || undefined;
+  return text.match(/^.{1,125}[.!?。](?=\s|$)/u)?.[0];
+}
+
+function hasBrandColor(a: CaptureAnalysis) {
+  return a.accent !== a.background;
 }
 
 export function createDesign(project: ProjectFile, analyses: Record<string, CaptureAnalysis>, input: DesignInput): ProjectFile {
@@ -169,13 +180,18 @@ export function createDesign(project: ProjectFile, analyses: Record<string, Capt
   const lead = chosen[0]!;
   const primary = (input.iconId && analyses[input.iconId]) || lead.analysis;
   const visual = mood(lead.image, lead.analysis, lead.facts);
-  const accent = primary.accent;
-  const dark = visual === "photographic" || luminance(primary.background) < 115;
+  const previousTone = project.direction?.tone ?? "auto";
+  const tone = input.tone ?? previousTone;
+  const firstBenefit = input.firstBenefit ?? project.direction?.firstBenefit;
+  const support = shortDescription(input.description);
+  const accent = hasBrandColor(primary) ? primary.accent
+    : chosen.slice(0, 3).map(({ analysis }) => analysis).find(hasBrandColor)?.accent ?? primary.accent;
+  const dark = tone === "dark" || tone === "auto" && (visual === "photographic" || luminance(primary.background) < 115);
   const bg = dark ? mix("#111521", accent, .13) : mix("#faf8f4", accent, .07);
   const bg2 = dark ? mix(bg, accent, .18) : mix(bg, accent, .14);
   const fg = dark ? "#ffffff" : "#121923";
   const generated: CreativeDirection = {
-    description: input.description, audience: input.audience, iconId: input.iconId,
+    description: input.description, audience: input.audience, iconId: input.iconId, tone, firstBenefit,
     locale: input.locale, targets: input.targets,
     palette: { bg, bg2, fg, fgMuted: fg, accent, onAccent: luminance(accent) < 125 ? "#ffffff" : "#111111", frameColor: dark ? mix(accent, "#20232a", .82) : "#353a43" },
     fonts: { headline: visual === "photographic" ? "DM Serif Display" : visual === "detailed" ? "Space Grotesk" : "Inter", body: "Inter", accent: "Inter" },
@@ -184,7 +200,7 @@ export function createDesign(project: ProjectFile, analyses: Record<string, Capt
   const direction = project.direction
     ? {
       ...generated,
-      palette: input.iconId === project.direction.iconId ? project.direction.palette : generated.palette,
+      palette: input.iconId === project.direction.iconId && previousTone === tone ? project.direction.palette : generated.palette,
       fonts: project.direction.fonts, headlineWeight: project.direction.headlineWeight
     }
     : generated;
@@ -201,10 +217,12 @@ export function createDesign(project: ProjectFile, analyses: Record<string, Capt
     const featureRegion = facts?.region ?? (!facts && content === "detailed" && index > 0 ? analysis.detailRegion : undefined);
     const composition = chooseLayout(content, index, !!featureRegion, slides.at(-1)?.design?.composition);
     const previous = project.slides.find((slide) => slide.imageId === image.id && !slide.design);
+    const headline = facts?.headline ?? (index === 0 ? firstBenefit || project.name : "");
+    const subheadline = facts?.subheadline ?? (index === 0 && support !== headline ? support : undefined);
     slides.push({
       id: previous?.id ?? `design_${image.id}`,
       imageId: image.id,
-      text: { headline: facts?.headline || (index === 0 ? input.firstBenefit || project.name : ""), subheadline: facts?.subheadline },
+      text: { headline, subheadline },
       background: { kind: "gradient", color: direction.palette.bg, color2: direction.palette.bg2, angle: 125, decorate: false },
       layout: { textPlacement: "top", deviceAlign: 0, deviceScale: 1, tilt: 0 },
       device: { style: composition === "immersive" || image.width > image.height ? "frameless" : "iphone", shadow: .85, zoom: 1, offsetY: 0 },
@@ -224,7 +242,24 @@ export function createDesign(project: ProjectFile, analyses: Record<string, Capt
       if (!slides[i]?.design?.edited) slides.splice(i, 1);
     }
   }
-  return { ...project, direction, slides };
+  const prior = project.direction?.palette;
+  const restyled = prior && prior !== direction.palette ? slides.map((slide) => {
+    if (!slide.design?.edited) return slide;
+    const { color, color2 } = slide.background;
+    return {
+      ...slide,
+      background: {
+        ...slide.background,
+        color: color === prior.bg ? direction.palette.bg : color,
+        color2: color2 === prior.bg2 ? direction.palette.bg2 : color2
+      },
+      design: {
+        ...slide.design,
+        layers: slide.design.layers.map((layer) => layer.color === prior.accent ? { ...layer, color: direction.palette.accent } : layer)
+      }
+    };
+  }) : slides;
+  return { ...project, direction, slides: restyled };
 }
 
 export function projectTheme(project: ProjectFile, theme: Theme): Theme {

@@ -1660,7 +1660,7 @@ function measureAdaptiveText(ctx: Ctx, text: string, opts: RenderOptions, area: 
     { kind: "support", text: slide.text.subheadline ?? "", role: theme.defaultText.subheadline, size: .038, gap: .2 }
   ].filter((item) => item.text.trim());
   if (!group.length) return { headlineSize: 0, contrast: 0, draw() {} };
-  const wrap = (value: string) => value.split("\n").flatMap((paragraph) => {
+  const wrap = (value: string) => (width > height ? [value.replace(/\s*\n\s*/gu, " ")] : value.split("\n")).flatMap((paragraph) => {
     const lines: string[] = [];
     let line = "";
     const useGraphemes = !/\s/u.test(paragraph.trim()) && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(paragraph);
@@ -1694,7 +1694,9 @@ function measureAdaptiveText(ctx: Ctx, text: string, opts: RenderOptions, area: 
       ctx.font = row.font;
       return row.lines.map((line) => ctx.measureText(line).width);
     }));
-    if (total <= area.h && widest <= area.w) break;
+    const headline = fitted[group.findIndex((row) => row.kind === "headline")];
+    const wideHeadlineFits = width <= height || !headline || headline.lines.length <= 2 || headline.size <= height * .09;
+    if (total <= area.h && widest <= area.w && wideHeadlineFits) break;
     factor *= .93;
   }
   const surface = score(fg) < 4.5 ? contrastingSurface(fg) : undefined;
@@ -1865,9 +1867,10 @@ async function renderAdaptive(opts: RenderOptions, image: LoadedImage | null) {
       const card = cropImage(image, emphasis.source);
       const cardY = Math.max(.1, Math.min(.78, emphasis.source.y + emphasis.source.h / 2));
       const region = px(wide
-        ? { x: .795, y: .24, w: .172, h: .52 }
-        : { x: side === "right" ? .526 : .054, y: .34 + cardY * .23, w: .42, h: .28 });
-      const cardBox = fitImage(card, region, Math.min(1, emphasis.scale / 1.2));
+        ? { x: .789, y: .20, w: .18, h: .59 }
+        : { x: side === "right" ? .527 : .027, y: .31 + cardY * .23, w: .445, h: .33 });
+      const size = Math.max(0, Math.min(1, (emphasis.scale - .4) / 1.6));
+      const cardBox = fitImage(card, region, 1 - .6 * (1 - size) ** 2.4);
       const start = { x: side === "left" && !wide ? box.x : box.x + box.w, y: box.y + box.h * cardY };
       const end = { x: side === "left" && !wide ? cardBox.x + cardBox.w : cardBox.x, y: cardBox.y + cardBox.h / 2 };
       const ink = readableOn(theme.palette.accent, slide.background.color, 3);

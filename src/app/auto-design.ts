@@ -1,14 +1,14 @@
 import { createDesign, forTarget, projectTheme, targetSlides } from "../core/auto-design.js";
 import { getTheme } from "../core/themes.js";
 import { EXPORT_TARGETS, findTarget } from "../core/specs.js";
-import type { ProjectFile, ScreenshotImage } from "../core/types.js";
+import type { CreativeDirection, ProjectFile, ScreenshotImage } from "../core/types.js";
 import { analyzeImage, fileToImage } from "./images.js";
 import { paintPreview } from "./preview.js";
 import { downloadBlob, renderToBlob } from "./render-browser.js";
 import type { Store } from "./store.js";
 import { toast } from "./toast.js";
 import { el, slug } from "./util.js";
-import { field, icon, openModal } from "./ui.js";
+import { field, icon, openModal, select } from "./ui.js";
 
 const imageAccept = "image/png,image/jpeg,image/webp";
 
@@ -22,11 +22,19 @@ export function openAutoDesign(store: Store) {
   const captures = control<HTMLInputElement>("input", "screenshots", { type: "file", accept: imageAccept, multiple: "" });
   const iconInput = control<HTMLInputElement>("input", "icon", { type: "file", accept: imageAccept });
   const name = control<HTMLInputElement>("input", "appName", { value: project.name === "My app" ? "" : project.name });
-  const benefit = control<HTMLInputElement>("input", "benefit", { maxlength: "140" });
+  const previousHeadline = project.slides[0]?.text.headline;
+  const retainedBenefit = existing && previousHeadline !== project.name ? previousHeadline : undefined;
+  const benefit = control<HTMLInputElement>("input", "benefit", { maxlength: "140", value: existing?.firstBenefit ?? retainedBenefit ?? "" });
   const description = control<HTMLTextAreaElement>("textarea", "description", { rows: "2", maxlength: "420" });
   description.value = existing?.description ?? "";
   const locale = control<HTMLInputElement>("input", "locale", { value: existing?.locale ?? "en", maxlength: "40", autocapitalize: "none", spellcheck: "false" });
   const count = control<HTMLInputElement>("input", "count", { type: "number", min: "1", max: "10", placeholder: "Automatic" });
+  const tone = select([
+    { value: "auto", label: "Match the app" },
+    { value: "light", label: "Light backdrop" },
+    { value: "dark", label: "Dark backdrop" }
+  ], existing?.tone ?? "auto", () => {});
+  tone.name = "tone";
   const selected = new Set(existing?.targets ?? [targetId === "play-feature" ? "play-phone" : targetId]);
   const targets = el("fieldset", { class: "design-targets" }, el("legend", {}, "Store formats"));
   for (const t of EXPORT_TARGETS) {
@@ -45,6 +53,7 @@ export function openAutoDesign(store: Store) {
     field("Product description (optional)", description),
     field("Main benefit (optional)", benefit),
     el("div", { class: "design-fields" }, field("Language tag", locale), field("Screenshot count", count)),
+    field("Backdrop tone", tone),
     targets,
     status,
     el("div", { class: "design-footer" }, run));
@@ -57,24 +66,19 @@ export function openAutoDesign(store: Store) {
       if (!selected.size) throw new Error("Choose at least one store format.");
       const newImages = await Promise.all(Array.from(captures.files ?? [], fileToImage));
       const newIcon = iconInput.files?.[0] ? await fileToImage(iconInput.files[0]) : undefined;
-      let intro = description.value.trim();
       const appName = name.value.trim() || project.name;
-      if (intro.length > 125) intro = intro.match(/^.{1,125}[.!?。](?=\s|$)/u)?.[0] ?? "";
       const images = [...project.images.filter((item) => !item.example && (item.id !== existing?.iconId || !newIcon)), ...newImages];
       if (newIcon) images.push(newIcon);
       const analyses = Object.fromEntries(await Promise.all(images.map(async (image) => [image.id, await analyzeImage(image)] as const)));
-      let generated = createDesign({ ...project, name: appName, images }, analyses, {
+      const generated = createDesign({ ...project, name: appName, images }, analyses, {
         description: description.value.trim() || undefined,
-        firstBenefit: benefit.value.trim() || undefined,
+        firstBenefit: benefit.value.trim(),
+        tone: tone.value as CreativeDirection["tone"],
         locale: locale.value.trim() || "en",
         count: count.value ? Number(count.value) : undefined,
         iconId: newIcon?.id ?? existing?.iconId,
         targets: [...selected]
       });
-      const lead = generated.slides[0]!;
-      if (intro && !lead.design?.edited && intro !== lead.text.headline) {
-        generated = { ...generated, slides: [{ ...lead, text: { ...lead.text, subheadline: intro } }, ...generated.slides.slice(1)] };
-      }
       if (!modal.root.isConnected) return;
       store.update({ project: generated, activeSlide: 0, targetId: [...selected][0], showGuides: false });
       modal.close();

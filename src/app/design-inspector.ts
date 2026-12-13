@@ -1,4 +1,4 @@
-import { ADAPTIVE_LAYOUTS, boundedRegion, FULL_REGION, forTarget } from "../core/auto-design.js";
+import { ADAPTIVE_LAYOUTS, backgroundLayers, boundedRegion, FULL_REGION, forTarget } from "../core/auto-design.js";
 import { findTarget } from "../core/specs.js";
 import type { AdaptiveLayout, BackgroundLayer, Region, Slide, SlideDesign } from "../core/types.js";
 import type { Store } from "./store.js";
@@ -56,8 +56,11 @@ export function paintAdaptiveDesign(root: HTMLElement, store: Store, slide: Slid
   const bg = (patch: Partial<Slide["background"]>) => store.patchSlide((s) => ({ ...s, background: { ...s.background, ...patch } }));
   const alternate = el("button", { type: "button", class: "btn sm" }, "Try another composition");
   alternate.addEventListener("click", () => {
-    const next = ADAPTIVE_LAYOUTS[(ADAPTIVE_LAYOUTS.indexOf(design.composition) + 1) % ADAPTIVE_LAYOUTS.length]!;
-    set({ composition: next, devicePlacement: undefined });
+    const choices: readonly AdaptiveLayout[] = design.emphasis ? ADAPTIVE_LAYOUTS : ADAPTIVE_LAYOUTS.filter((value) => value !== "feature");
+    const next = choices[(choices.indexOf(design.composition) + 1) % choices.length]!;
+    const accent = direction?.palette.accent;
+    const generated = accent && JSON.stringify(design.layers) === JSON.stringify(backgroundLayers(design.composition, accent, state.activeSlide));
+    set({ composition: next, layers: generated ? backgroundLayers(next, accent, state.activeSlide) : design.layers });
   });
   const crop = design.source ?? FULL_REGION;
   const current = design.emphasis;

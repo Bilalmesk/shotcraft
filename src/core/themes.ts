@@ -1,7 +1,7 @@
 import type { Theme, ThemeVibe, ThemePalette } from "./types.js";
 
 /**
- * ShotCraft theme catalog — 39 hand-tuned store screenshot themes.
+ * ShotCraft theme catalog.
  *
  * Each theme is parametric: palette + typography + layout defaults +
  * decorations. The renderer composes them, so a theme is pure data —
@@ -554,6 +554,33 @@ const COMPOSITIONS: Record<string, NonNullable<Theme["layout"]["composition"]>> 
   "desert-dusk": "hero"
 };
 
+export const ADDITIONAL_THEMES: Theme[] = [
+  T("ink-ochre", "Ink & Ochre", "editorial", "Warm ochre rules on midnight ink, with large editorial serif type.",
+    { bg: "#1D1B20", bg2: "#332A28", fg: "#FFEFDA", fgMuted: "#D6BB9F", accent: "#E8A74F", onAccent: "#251909", frameColor: "#302521" },
+    ["rule-lines", "grain"], { composition: "editorial", deviceScale: .95 }, { headline: "DM Serif Display", body: "Inter", accent: "JetBrains Mono" }),
+  T("cobalt-signal", "Cobalt Signal", "bold", "Clear cobalt planes, oversized lettering, and lime wayfinding marks.",
+    { bg: "#142979", bg2: "#243DA2", fg: "#FFFFFF", fgMuted: "#D9E5FF", accent: "#DAF77B", onAccent: "#182143", frameColor: "#101D4F" },
+    ["diagonal-cut", "crosshair"], { composition: "hero", deviceScale: .91 }, { headline: "Archivo Black", body: "Inter", accent: "JetBrains Mono" }, "upper"),
+  T("moss-archive", "Moss Archive", "minimal", "Moss and parchment with restrained botanical details and a quiet layout.",
+    { bg: "#F2F2E6", bg2: "#E3E9D8", fg: "#182C22", fgMuted: "#456050", accent: "#3F634A", onAccent: "#F8FFEB", frameColor: "#2B4437" },
+    ["botanical"], { composition: "minimal", deviceScale: .94 }, { headline: "Playfair Display", body: "Inter", accent: "Inter" }),
+  T("rose-quartz", "Rose Quartz", "pastel", "Mineral pink, burgundy type, and a soft wash behind the capture.",
+    { bg: "#F8EBF1", bg2: "#EBCDDC", fg: "#471B34", fgMuted: "#73445F", accent: "#AC3472", onAccent: "#FFFFFF", frameColor: "#562C4A" },
+    ["glow-accent-soft", "bubbles"], { composition: "overlay", deviceScale: .93 }, { headline: "Poppins", body: "Inter", accent: "Inter" }),
+  T("carbon-lime", "Carbon Lime", "neon", "Dark carbon with chartreuse motion lines and an athletic headline.",
+    { bg: "#111715", bg2: "#233329", fg: "#F3F8F0", fgMuted: "#BBD0BC", accent: "#C9FE44", onAccent: "#172012", frameColor: "#405146" },
+    ["speed-lines", "grid-glow"], { composition: "hero", deviceScale: .9 }, { headline: "Space Grotesk", body: "Inter", accent: "JetBrains Mono" }, "upper"),
+  T("copper-hour", "Copper Hour", "gradient", "Deep aubergine fading into copper, with a soft horizon and warm serif.",
+    { bg: "#301E30", bg2: "#65352A", fg: "#FFF0E3", fgMuted: "#F1CCB3", accent: "#FFAC73", onAccent: "#342022", frameColor: "#382725" },
+    ["aurora-ribbon", "glow-accent-soft"], { composition: "editorial", deviceScale: .95 }, { headline: "DM Serif Display", body: "Inter", accent: "Inter" }),
+  T("tide-pool", "Tide Pool", "playful", "Cool lagoon tones and rounded forms for bright, open compositions.",
+    { bg: "#E0F5F0", bg2: "#B9EBE2", fg: "#173A42", fgMuted: "#355D63", accent: "#087E76", onAccent: "#FFFFFF", frameColor: "#1E4C4F" },
+    ["clay-shapes", "bubbles"], { composition: "split", deviceScale: .92 }, { headline: "Poppins", body: "Inter", accent: "Space Grotesk" }),
+  T("porcelain", "Porcelain", "corporate", "Cool white and navy with fine blue edges and a prominent device.",
+    { bg: "#FAFCFF", bg2: "#E5EDF7", fg: "#14243B", fgMuted: "#445A73", accent: "#245DAA", onAccent: "#FFFFFF", frameColor: "#2B405D" },
+    ["grid-fine", "corner-mark"], { composition: "store", deviceScale: .94 }, { headline: "Inter", body: "Inter", accent: "JetBrains Mono" })
+];
+
 /** Backgrounds that read better as a soft multi-point mesh than a linear ramp. */
 const MESH_BG = new Set([
   "sunset-gradient", "ocean-deep", "liquid-glass", "deep-purple", "aurora",
@@ -572,12 +599,13 @@ export const THEMES: Theme[] = [
   midnight, matrix, neonNight, vaporwave, carbon, glassmorphism, obsidian, deepPurple,
   sunset, ocean, candyPop, mint, peachy, lavender, tropical, ember,
   magazine, editorialDark, riso, vintageTravel, swissPoster, bento, bigType,
-  corporateBlue, softClay, toybox, gridTech, craft, duotone, matcha, royal, aurora, desert
+  corporateBlue, softClay, toybox, gridTech, craft, duotone, matcha, royal, aurora, desert,
+  ...ADDITIONAL_THEMES
 ].map((t): Theme => {
   const kind = MESH_BG.has(t.id) ? "mesh" : SOLID_BG.has(t.id) ? "solid" : t.background.kind;
   return {
     ...t,
-    layout: { ...t.layout, composition: COMPOSITIONS[t.id] ?? "split" },
+    layout: { ...t.layout, composition: COMPOSITIONS[t.id] ?? t.layout.composition ?? "split" },
     background: kind === t.background.kind ? t.background : { ...t.background, kind },
     decorations: t.decorations.includes("studio-light") ? t.decorations : [...t.decorations, "studio-light"]
   };

@@ -186,7 +186,8 @@ export function registerAutoDesign(server: McpServer) {
       paths: z.array(z.string()).min(1).max(24), name: z.string().min(1),
       description: z.string().optional(), audience: z.string().optional(), locale: z.string().default("en"),
       sizes: z.array(targetId).min(1).default(["iphone-6.9", "play-phone"]), count: z.number().int().min(1).max(10).optional(),
-      iconPath: z.string().optional(), firstBenefit: z.string().optional(), evidence: z.array(evidenceSchema).max(24).optional(),
+      iconPath: z.string().optional(), firstBenefit: z.string().optional(), tone: z.enum(["auto", "light", "dark"]).optional(),
+      evidence: z.array(evidenceSchema).max(24).optional(),
       outDir: z.string()
     })
   }, async ({ paths, name, sizes, iconPath, outDir, ...options }) => {

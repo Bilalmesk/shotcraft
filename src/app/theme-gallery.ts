@@ -1,124 +1,80 @@
-/**
- * Theme gallery: 39 parametric themes shown as live canvas previews, filterable
- * by vibe. Selecting one applies it project-wide.
- */
-
-import type { Theme } from "../core/types.js";
-import { THEMES, THEME_VIBES, getTheme } from "../core/themes.js";
+import { forTarget, projectTheme, targetSlides } from "../core/auto-design.js";
+import { applyTheme } from "../core/project.js";
+import { ADDITIONAL_THEMES, THEMES, THEME_VIBES, getTheme } from "../core/themes.js";
+import { imageSrcFor } from "./preview.js";
+import { drawToCanvas } from "./render-browser.js";
+import type { EditorState } from "./store.js";
+import { getTarget, previewSize } from "./targets.js";
 import { el } from "./util.js";
-import { icon, openModal } from "./ui.js";
-import { makeFontMapper, renderSlide } from "../core/renderer.js";
-import { browserImageLoader } from "./render-browser.js";
-import type { Ctx } from "../core/renderer.js";
+import { field, openModal, select } from "./ui.js";
 
-const loader = browserImageLoader;
-const fonts = makeFontMapper(new Set());
+const featured = new Set(ADDITIONAL_THEMES.map((theme) => theme.id));
+const library = [...THEMES.filter((theme) => featured.has(theme.id)), ...THEMES.filter((theme) => !featured.has(theme.id))];
 
-/** Render a miniature 9:13 store screenshot using the real engine. */
-async function drawThemePreview(canvas: HTMLCanvasElement, theme: Theme): Promise<void> {
-  const W = 200, H = 289;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = W * dpr;
-  canvas.height = H * dpr;
-  canvas.style.width = "100%";
-  canvas.style.height = "100%";
-  const ctx = canvas.getContext("2d") as Ctx | null;
-  if (!ctx) return;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  await renderSlide({
-    ctx, width: W, height: H,
-    slide: {
-      id: "preview-" + theme.id,
-      text: { eyebrow: "New", headline: "Do your best work", subheadline: "Beautifully simple." },
-      background: { ...theme.background },
-      device: { style: "iphone", shadow: 1, zoom: 1, offsetY: 0 },
-      layout: { textPlacement: "top", deviceAlign: 0, deviceScale: theme.layout.deviceScale ?? 0.9, tilt: theme.layout.tilt ?? 0 }
-    },
-    theme,
-    image: undefined,
-    loader,
-    fonts
-  });
-}
-
-export function openThemeGallery(activeId: string, onPick: (id: string) => void): void {
-  let filter: string = "all";
-
+export function openThemeGallery(state: EditorState, onPick: (id: string) => void): void {
+  const target = getTarget(state.targetId);
+  const { width, height } = previewSize(target, 350);
   const grid = el("div", { class: "theme-grid" });
-  const filters = el("div", { class: "gallery-filters" });
+  const query = el("input", { class: "input", type: "search", placeholder: "Name, style, or color" }) as HTMLInputElement;
+  const filter = select([
+    { value: "", label: "All styles" },
+    ...THEME_VIBES.map((value) => ({ value, label: value[0]!.toUpperCase() + value.slice(1) }))
+  ], "", render);
+  const status = el("p", { class: "hint", role: "status" });
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const canvas = entry.target as HTMLCanvasElement;
+      observer.unobserve(canvas);
+      void paint(canvas);
+    }
+  }, { rootMargin: "96px" });
 
-  const renderGrid = () => {
-    grid.replaceChildren();
-    const list = filter === "all" ? THEMES : THEMES.filter((t) => t.vibe === filter);
-    for (const theme of list) {
-      const canvas = el("canvas") as HTMLCanvasElement;
-      const preview = el("div", { class: "theme-preview", style: theme.previewGradient });
-      preview.append(canvas, el("div", { class: "tg-sheen" }));
-      const card = el("button", {
-        class: "theme-card", type: "button",
-        "aria-pressed": String(theme.id === activeId),
-        "data-theme": theme.id
-      },
-        preview,
-        el("div", { class: "theme-card-info" },
-          el("div", { class: "name" }, theme.name, el("span", { class: "vibe" }, theme.vibe)),
-          el("div", { class: "blurb" }, theme.blurb)
-        )
-      );
-      card.addEventListener("click", () => {
-        onPick(theme.id);
-        for (const c of grid.querySelectorAll(".theme-card")) c.setAttribute("aria-pressed", "false");
-        card.setAttribute("aria-pressed", "true");
-        activeId = theme.id;
+  async function paint(canvas: HTMLCanvasElement) {
+    const id = canvas.dataset.theme!;
+    const project = applyTheme(state.project, id);
+    const slides = targetSlides(project, target);
+    const slide = slides[state.activeSlide] ?? slides[0];
+    if (!slide) return;
+    try {
+      await drawToCanvas({
+        canvas, slide: forTarget(slide, target), theme: projectTheme(project, getTheme(id)), width, height,
+        imageSrc: imageSrcFor(state, slide.imageId), locale: project.direction?.locale,
+        featureGraphic: target.id === "play-feature"
       });
+    } catch {
+      canvas.hidden = true;
+    }
+  }
+
+  function render() {
+    observer.disconnect();
+    grid.replaceChildren();
+    const words = query.value.trim().toLowerCase().split(/\s+/);
+    const list = library.filter((theme) => (!filter.value || theme.vibe === filter.value) &&
+      words.every((word) => `${theme.name} ${theme.vibe} ${theme.blurb}`.toLowerCase().includes(word)));
+    status.textContent = list.length ? `${list.length} theme${list.length === 1 ? "" : "s"}` : "No matching themes.";
+    for (const theme of list) {
+      const canvas = el("canvas", { "data-theme": theme.id, "aria-hidden": "true" });
+      const preview = el("div", { class: "theme-preview" }, canvas);
+      preview.style.aspectRatio = `${width} / ${height}`;
+      preview.style.background = theme.previewGradient;
+      const card = el("button", {
+        class: "theme-card", type: "button", "aria-pressed": String(theme.id === state.project.themeId), "data-theme": theme.id
+      }, preview, el("div", { class: "theme-card-info" },
+        el("div", { class: "name" }, theme.name, el("span", { class: "vibe" }, theme.vibe)),
+        el("div", { class: "blurb" }, theme.blurb)
+      ));
+      card.addEventListener("click", () => { onPick(theme.id); modal.close(); });
       grid.append(card);
-      void drawThemePreview(canvas, theme);
+      observer.observe(canvas);
     }
-  };
+  }
 
-  const buildFilters = () => {
-    const all = el("button", { class: "chip", "aria-pressed": "true", type: "button" }, "All themes");
-    all.addEventListener("click", () => { filter = "all"; setFilter(); });
-    filters.append(all);
-    for (const vibe of THEME_VIBES) {
-      const count = THEMES.filter((t) => t.vibe === vibe).length;
-      const b = el("button", { class: "chip", type: "button" }, `${vibe} · ${count}`);
-      b.addEventListener("click", () => { filter = vibe; setFilter(); });
-      filters.append(b);
-    }
-    function setFilter() {
-      for (const c of filters.querySelectorAll(".chip")) c.setAttribute("aria-pressed", "false");
-      const active = Array.from(filters.querySelectorAll(".chip")).find((c) =>
-        c.textContent?.toLowerCase().startsWith(filter === "all" ? "all" : filter)
-      );
-      active?.setAttribute("aria-pressed", "true");
-      renderGrid();
-    }
-  };
-
-  buildFilters();
-  renderGrid();
-
-  const body = el("div", {},
-    el("p", { class: "hint", style: "margin-top:0" },
-      `${THEMES.length} themes. Every one is parametric — palette, typography, layout and decorations all re-compose live.`),
-    filters,
-    grid
-  );
-
-  const foot = el("div", { class: "modal-foot" },
-    el("span", { class: "hint grow" }, "Choosing a theme keeps your screenshots and copy."),
-    el("span", { class: "btn primary", style: "pointer-events:none" }, "Theme applies instantly")
-  );
-
-  openModal(
-    "Theme library",
-    "Pick a visual direction — you can fine-tune everything after.",
-    body,
-    foot,
-    { wide: true }
-  );
-
-  void getTheme;
-  void icon;
+  const body = el("div", {}, el("div", { class: "design-fields" }, field("Search themes", query), field("Style", filter)), status, grid);
+  const modal = openModal("Theme library", "Preview each theme on the current slide.", body, null, {
+    wide: true, onClose: () => observer.disconnect()
+  });
+  query.addEventListener("input", render);
+  render();
 }

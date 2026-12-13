@@ -124,6 +124,8 @@ export interface CreativeDirection {
   description?: string;
   audience?: string;
   iconId?: string;
+  tone?: "auto" | "light" | "dark";
+  firstBenefit?: string;
   locale: string;
   targets: string[];
   palette: ThemePalette;

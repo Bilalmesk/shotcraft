@@ -54,6 +54,8 @@ export const directionSchema = z.object({
   description: z.string().optional(),
   audience: z.string().optional(),
   iconId: z.string().optional(),
+  tone: z.enum(["auto", "light", "dark"]).optional(),
+  firstBenefit: z.string().optional(),
   locale: z.string().min(2).max(64),
   targets: z.array(targetId).max(20),
   palette: z.object({
