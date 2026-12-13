@@ -52,9 +52,11 @@ export function applyTheme(project: ProjectFile, themeId: string): ProjectFile {
   const theme = getTheme(themeId);
   return {
     ...project,
+    direction: undefined,
     themeId: theme.id,
     slides: project.slides.map((s) => ({
       ...s,
+      design: undefined,
       background: { ...theme.background },
       layout: { ...s.layout, deviceScale: theme.layout.deviceScale ?? s.layout.deviceScale, tilt: theme.layout.tilt ?? 0 },
       device: { ...s.device, style: themeFontDevice(theme) ?? s.device.style }

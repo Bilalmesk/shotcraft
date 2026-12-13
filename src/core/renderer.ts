@@ -11,7 +11,7 @@
  */
 
 import type {
-  Slide, Theme, ScreenshotImage, RenderRequest, LayoutSpec
+  Slide, Theme, ScreenshotImage, RenderRequest, LayoutSpec, Region
 } from "./types.js";
 import { getDevice } from "./devices.js";
 import type { DeviceModel } from "./devices.js";
@@ -130,31 +130,6 @@ export function luminance(hex: string): number {
   return 0.299 * r + 0.587 * g + 0.114 * b;
 }
 
-/* ── dominant color extraction from an image (content-aware theming) ─── */
-
-export async function dominantColor(
-  loader: (src: string) => Promise<{ width: number; height: number; draw: (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) => void }>,
-  src: string
-): Promise<string> {
-  try {
-    const img = await loader(src);
-    const c = document.createElement("canvas");
-    c.width = 64; c.height = 64;
-    const cx = c.getContext("2d")!;
-    img.draw(cx, 0, 0, 64, 64);
-    const data = cx.getImageData(0, 0, 64, 64).data;
-    let r = 0, g = 0, b = 0, n = 0;
-    for (let i = 0; i < data.length; i += 4) {
-      const a = data[i + 3]!;
-      if (a < 128) continue;
-      r += data[i]!; g += data[i + 1]!; b += data[i + 2]!; n++;
-    }
-    if (n === 0) return "#000000";
-    const toHex = (v: number) => Math.round(v / n).toString(16).padStart(2, "0");
-    return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
-  } catch { return "#000000"; }
-}
-
 /* ── deterministic pseudo-random (stable exports across runs) ────────── */
 
 function mulberry(seed: number): () => number {
@@ -208,28 +183,6 @@ export function makeFontMapper(_loaded: Set<string>): FontsIndex {
 /* ── image loading abstraction (host injects) ─────────────────────────── */
 
 export type ImageLoader = (src: string) => Promise<{ width: number; height: number; draw: (ctx: Ctx, x: number, y: number, w: number, h: number) => void }>;
-
-export function browserImageLoader(): ImageLoader {
-  const cache = new Map<string, HTMLImageElement>();
-  return async (src) => {
-    let img = cache.get(src);
-    if (!img) {
-      img = new Image();
-      img.crossOrigin = "anonymous";
-      await new Promise<void>((res, rej) => {
-        img!.onload = () => res();
-        img!.onerror = () => rej(new Error(`Image failed to load: ${src}`));
-        img!.src = src;
-      });
-      cache.set(src, img);
-    }
-    return {
-      width: img.naturalWidth,
-      height: img.naturalHeight,
-      draw: (ctx, x, y, w, h) => ctx.drawImage(img!, x, y, w, h)
-    };
-  };
-}
 
 /* ── canvas primitives ───────────────────────────────────────────────── */
 
@@ -1486,44 +1439,9 @@ function renderPortrait(
   }
 
   if (comp === "store") {
-    const headerY = pad * 0.62;
-    const icon = W * 0.115;
-    const ig = ctx.createLinearGradient(pad, headerY, pad + icon, headerY + icon);
-    ig.addColorStop(0, p.accent);
-    ig.addColorStop(1, mix(p.accent, p.bg2, 0.55));
-    ctx.fillStyle = ig;
-    roundRect(ctx, pad, headerY, icon, icon, icon * 0.24);
-    ctx.fill();
-    ctx.fillStyle = p.onAccent;
-    const gx = pad + icon * 0.24, gy = headerY + icon * 0.24, gw = icon * 0.52, gh = icon * 0.52;
-    roundRect(ctx, gx, gy + gh * 0.55, gw * 0.22, gh * 0.45, gw * 0.06); ctx.fill();
-    roundRect(ctx, gx + gw * 0.39, gy + gh * 0.28, gw * 0.22, gh * 0.72, gw * 0.06); ctx.fill();
-    roundRect(ctx, gx + gw * 0.78, gy, gw * 0.22, gh, gw * 0.06); ctx.fill();
-
-    ctx.fillStyle = p.fg;
-    ctx.font = fonts.get("Inter", 700, W * 0.042);
-    ctx.textAlign = "left";
-    ctx.textBaseline = "top";
-    ctx.fillText("Your App", pad + icon + W * 0.028, headerY + W * 0.004);
-    const starX = pad + icon + W * 0.028;
-    ctx.fillStyle = p.accent;
-    ctx.font = fonts.get("Inter", 600, W * 0.028);
-    ctx.fillText("4.9 ★★★★★", starX, headerY + icon * 0.52);
-    const starsW = ctx.measureText("4.9 ★★★★★").width;
-    ctx.fillStyle = p.fgMuted;
-    ctx.font = fonts.get("Inter", 500, W * 0.024);
-    ctx.fillText("12K Ratings", starX + starsW + W * 0.022, headerY + icon * 0.55);
-
-    const bw = W * 0.19, bh = W * 0.075;
-    const bx = W - pad - bw, by = headerY + icon * 0.5 - bh * 0.5;
-    ctx.fillStyle = p.fg;
-    roundRect(ctx, bx, by, bw, bh, bh / 2);
-    ctx.fill();
-    ctx.fillStyle = p.bg;
-    ctx.font = fonts.get("Inter", 800, W * 0.03);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("GET", bx + bw / 2, by + bh / 2 + 1);
+    ctx.strokeStyle = p.accent;
+    ctx.lineWidth = Math.max(2, W * .005);
+    line(ctx, pad, pad + H * .04, pad + W * 0.12, pad + H * .04);
 
     drawText(ctx, slide.text, {
       x: pad, y: H * 0.155, w: W - pad * 2, h: H * 0.15
@@ -1666,27 +1584,9 @@ function renderLandscape(
   }
 
   if (comp === "store") {
-    const headerY = pad * 0.55;
-    const icon = H * 0.115;
-    const ig = ctx.createLinearGradient(pad, headerY, pad + icon, headerY + icon);
-    ig.addColorStop(0, p.accent);
-    ig.addColorStop(1, mix(p.accent, p.bg2, 0.55));
-    ctx.fillStyle = ig;
-    roundRect(ctx, pad, headerY, icon, icon, icon * 0.24);
-    ctx.fill();
-    ctx.fillStyle = p.onAccent;
-    const gx = pad + icon * 0.24, gy = headerY + icon * 0.24, gw = icon * 0.52, gh = icon * 0.52;
-    roundRect(ctx, gx, gy + gh * 0.55, gw * 0.22, gh * 0.45, gw * 0.06); ctx.fill();
-    roundRect(ctx, gx + gw * 0.39, gy + gh * 0.28, gw * 0.22, gh * 0.72, gw * 0.06); ctx.fill();
-    roundRect(ctx, gx + gw * 0.78, gy, gw * 0.22, gh, gw * 0.06); ctx.fill();
-    ctx.fillStyle = p.fg;
-    ctx.font = fonts.get("Inter", 700, H * 0.042);
-    ctx.textAlign = "left";
-    ctx.textBaseline = "top";
-    ctx.fillText("Your App", pad + icon + H * 0.026, headerY + H * 0.004);
-    ctx.fillStyle = p.accent;
-    ctx.font = fonts.get("Inter", 600, H * 0.028);
-    ctx.fillText("4.9 ★★★★★", pad + icon + H * 0.026, headerY + icon * 0.52);
+    ctx.strokeStyle = p.accent;
+    ctx.lineWidth = Math.max(2, H * .005);
+    line(ctx, pad, pad + H * .04, pad + H * 0.16, pad + H * .04);
 
     drawText(ctx, slide.text, {
       x: pad, y: H * 0.30, w: W * 0.40, h: H * 0.38
@@ -1719,6 +1619,298 @@ function pickModel(opts: any): DeviceModel {
   return getDevice(byStyle[deviceStyle] ?? "iphone-16-pro-max");
 }
 
+type LoadedImage = Awaited<ReturnType<ImageLoader>>;
+
+function cropImage(img: LoadedImage, r: Region): LoadedImage {
+  const x = Math.max(0, Math.min(.99, r.x)), y = Math.max(0, Math.min(.99, r.y));
+  const w = Math.max(.01, Math.min(1 - x, r.w)), h = Math.max(.01, Math.min(1 - y, r.h));
+  return {
+    width: img.width * w, height: img.height * h,
+    draw(ctx, dx, dy, dw, dh) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(dx, dy, dw, dh);
+      ctx.clip();
+      img.draw(ctx, dx - dw * x / w, dy - dh * y / h, dw / w, dh / h);
+      ctx.restore();
+    }
+  };
+}
+
+function fitImage(img: LoadedImage, area: Region, scale = 1, align = 0): Region {
+  const ratio = Math.min(area.w / img.width, area.h / img.height) * scale;
+  const w = img.width * ratio, h = img.height * ratio;
+  return { x: area.x + (area.w - w) * (.5 + align * .5), y: area.y + (area.h - h) / 2, w, h };
+}
+
+function measureAdaptiveText(ctx: Ctx, text: string, opts: RenderOptions, area: Region, centered: boolean) {
+  const { theme, width, height, slide, fonts } = opts;
+  const rtl = /^(ar|fa|he|ur|ps|dv|yi|sd|ug)(-|$)/i.test(opts.locale ?? "") || /^[\s\p{P}]*[\u0590-\u08ff]/u.test(text);
+  ctx.direction = rtl ? "rtl" : "ltr";
+  ctx.textAlign = centered ? "center" : rtl ? "right" : "left";
+  ctx.textBaseline = "alphabetic";
+  const x = area.x + (centered ? area.w / 2 : rtl ? area.w : 0);
+  const colors = [slide.background.color || theme.palette.bg, slide.background.color2 || theme.palette.bg2];
+  const score = (c: string) => Math.min(...colors.map((bg) => contrastRatio(c, bg)));
+  const fg = score(theme.palette.fg) >= 4.5 ? theme.palette.fg
+    : ["#111111", "#ffffff"].sort((a, b) => score(b) - score(a))[0]!;
+  const group = [
+    { kind: "eyebrow", text: slide.text.eyebrow ?? "", role: theme.defaultText.eyebrow, size: .029, gap: .36 },
+    { kind: "headline", text, role: theme.defaultText.headline, size: width > height ? .128 : .093, gap: .22 },
+    { kind: "support", text: slide.text.subheadline ?? "", role: theme.defaultText.subheadline, size: .038, gap: .2 }
+  ].filter((item) => item.text.trim());
+  if (!group.length) return { headlineSize: 0, contrast: 0, draw() {} };
+  const wrap = (value: string) => value.split("\n").flatMap((paragraph) => {
+    const lines: string[] = [];
+    let line = "";
+    const useGraphemes = !/\s/u.test(paragraph.trim()) && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(paragraph);
+    const words = useGraphemes
+      ? Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(paragraph.trim()), ({ segment }) => segment)
+      : paragraph.trim().split(/\s+/u);
+    for (const word of words) {
+      const next = line && !useGraphemes ? line + " " + word : line + word;
+      if (line && ctx.measureText(next).width > area.w) { lines.push(line.trimEnd()); line = word; }
+      else line = next;
+    }
+    lines.push(line);
+    return lines;
+  });
+  let factor = 1;
+  let fitted: { font: string; lines: string[]; size: number; gap: number; ascent: number; lineHeight: number }[] = [];
+  let total = 0;
+  for (let attempt = 0; attempt < 64; attempt++) {
+    fitted = group.map(({ text: value, role, size: fraction, gap }) => {
+      const size = Math.min(width, height) * fraction * factor;
+      const script = /[\u0600-\u08ff]/u.test(value) ? "Noto Sans Arabic" : /[\u0590-\u05ff]/u.test(value) ? "Noto Sans Hebrew" : role.font;
+      ctx.font = fonts.get(script, role.weight, size);
+      const lines = wrap(value);
+      const metrics = lines.map((line) => ctx.measureText(line));
+      const ascent = Math.max(size * .77, ...metrics.map((m) => m.actualBoundingBoxAscent || 0));
+      const descent = Math.max(size * .16, ...metrics.map((m) => m.actualBoundingBoxDescent || 0));
+      return { font: ctx.font, lines, size, gap: gap * size, ascent, lineHeight: Math.max(size * 1.12, ascent + descent + size * .04) };
+    });
+    total = fitted.reduce((sum, row) => sum + row.lineHeight * row.lines.length + row.gap, 0) - fitted.at(-1)!.gap;
+    const widest = Math.max(...fitted.flatMap((row) => {
+      ctx.font = row.font;
+      return row.lines.map((line) => ctx.measureText(line).width);
+    }));
+    if (total <= area.h && widest <= area.w) break;
+    factor *= .93;
+  }
+  const surface = score(fg) < 4.5 ? contrastingSurface(fg) : undefined;
+  return {
+    headlineSize: fitted[group.findIndex((row) => row.kind === "headline")]?.size ?? 0,
+    contrast: surface ? contrastRatio(fg, surface) : score(fg),
+    draw() {
+      ctx.direction = rtl ? "rtl" : "ltr";
+      ctx.textAlign = centered ? "center" : rtl ? "right" : "left";
+      ctx.textBaseline = "alphabetic";
+      if (surface) {
+        const pad = Math.min(width, height) * .024;
+        ctx.fillStyle = surface;
+        roundRect(ctx, area.x - pad, area.y - pad, area.w + pad * 2, area.h + pad * 2, pad);
+        ctx.fill();
+      }
+      ctx.fillStyle = fg;
+      let y = area.y + Math.max(0, (area.h - total) / 2);
+      for (const row of fitted) {
+        ctx.font = row.font;
+        for (const line of row.lines) {
+          ctx.fillText(line, x, y + row.ascent);
+          y += row.lineHeight;
+        }
+        y += row.gap;
+      }
+    }
+  };
+}
+
+function contrastingSurface(ink: string): string {
+  return contrastRatio(ink, "#141419") > contrastRatio(ink, "#ffffff") ? "#141419" : "#ffffff";
+}
+
+async function renderAdaptive(opts: RenderOptions, image: LoadedImage | null) {
+  const { ctx, width: W, height: H, slide, theme } = opts;
+  const design = slide.design!;
+  const layout = design.composition;
+  const wide = W > H;
+  const textExists = !!(slide.text.headline || slide.text.subheadline || slide.text.eyebrow);
+  const centered = !wide && (layout === "centered" || layout === "immersive");
+  const side = design.emphasis?.side ?? "right";
+  const hasCard = !!(image && design.emphasis) && !opts.featureGraphic;
+  const px = (r: Region): Region => ({ x: r.x * W, y: r.y * H, w: r.w * W, h: r.h * H });
+  const textArea = px(wide ? { x: .077, y: .13, w: .43, h: .74 }
+    : { x: .08, y: .053, w: .84, h: .238 });
+  let copy = measureAdaptiveText(ctx, slide.text.headline, opts, textArea, centered);
+  let extraCopy = 0;
+  if (!wide && copy.headlineSize && copy.headlineSize * 160 / W < 11) {
+    const larger = measureAdaptiveText(ctx, slide.text.headline, opts, { ...textArea, y: textArea.y - .012 * H, h: textArea.h + .06 * H }, centered);
+    if (larger.headlineSize > copy.headlineSize * 1.04) {
+      copy = larger;
+      extraCopy = .05;
+    }
+  }
+  const autoArea: Region = wide
+    ? { x: textExists ? .55 : .08, y: .07, w: textExists ? .39 : .84, h: .86 }
+    : { x: .065, y: textExists ? .318 : .075, w: .87, h: textExists ? .623 : .85 };
+  if (!wide && layout === "immersive" && !hasCard) {
+    autoArea.x = .035;
+    autoArea.w = .93;
+    autoArea.h += .038;
+  }
+  autoArea.y += extraCopy;
+  autoArea.h -= extraCopy;
+  if (!wide && hasCard) {
+    autoArea.x = side === "right" ? .055 : .473;
+    autoArea.w = .472;
+  } else if (wide && hasCard) {
+    autoArea.x = .56;
+    autoArea.w = .23;
+  }
+
+  // Keep custom artwork and effects in the visual area so they cannot obscure copy.
+  ctx.save();
+  ctx.beginPath();
+  if (wide) ctx.rect(textExists ? W * .52 : 0, 0, W, H);
+  else ctx.rect(0, textExists ? H * (.31 + extraCopy) : 0, W, H);
+  ctx.clip();
+  for (const layer of design.layers) {
+    const { x, y, w, h } = px(layer.region);
+    const color = layer.color ?? theme.palette.accent;
+    if (w <= 0 || h <= 0) continue;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, layer.opacity));
+    if (layer.kind === "artwork" && layer.src) {
+      try {
+        const asset = await opts.loader(layer.src);
+        const box = fitImage(asset, { x, y, w, h });
+        asset.draw(ctx, box.x, box.y, box.w, box.h);
+      } catch { /* A missing supporting asset must never replace the capture. */ }
+    } else if (layer.kind === "wash") {
+      const cx = x + w * .5, cy = y + h * .5;
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(w, h) * .5);
+      g.addColorStop(0, color);
+      g.addColorStop(1, rgba(color, 0));
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y, w, h);
+    } else if (layer.kind === "arc") {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(1, W * .002);
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.ellipse(x + w / 2, y + h / 2, w * (.32 + .055 * i), h * (.32 + .055 * i), -.24, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (layer.kind === "panel") {
+      ctx.fillStyle = color;
+      roundRect(ctx, x, y, w, h, W * .045);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+
+  if (image) {
+    const model = pickModel(opts);
+    let source = design.source ? cropImage(image, design.source) : image;
+    if (slide.device.zoom > 1) {
+      const extent = 1 / slide.device.zoom;
+      const focus = design.focal ?? { x: .5, y: .5 };
+      const offset = (slide.device.offsetY || 0) * (1 - extent) / 2;
+      source = cropImage(source, {
+        x: Math.max(0, Math.min(1 - extent, focus.x - extent / 2)),
+        y: Math.max(0, Math.min(1 - extent, focus.y - extent / 2 + offset)),
+        w: extent, h: extent
+      });
+    }
+    const custom = design.devicePlacement;
+    const safeX = wide && textExists ? .523 : .025;
+    const safeY = wide || !textExists ? .035 : .31 + extraCopy;
+    const area = px(custom ? {
+      x: Math.max(safeX, Math.min(.88, custom.x)),
+      y: Math.max(safeY, Math.min(.87, custom.y)),
+      w: Math.min(.975 - Math.max(safeX, Math.min(.88, custom.x)), custom.w),
+      h: Math.min(.965 - Math.max(safeY, Math.min(.87, custom.y)), custom.h)
+    } : autoArea);
+    const scale = Math.max(.4, Math.min(1, slide.layout.deviceScale));
+    const align = slide.layout.deviceAlign || (layout === "editorial" && !hasCard ? .7 : 0);
+    const frameless = model.style === "frameless" || layout === "immersive";
+    const box = frameless ? fitImage(source, area, scale, align) : fitDevice(area, model, scale, align);
+    ctx.save();
+    if (slide.layout.tilt && !hasCard) {
+      const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+      ctx.translate(cx, cy);
+      ctx.rotate(slide.layout.tilt * Math.PI / 180);
+      ctx.translate(-cx, -cy);
+    }
+    if (frameless) {
+      paintCapture(ctx, source, box, Math.min(box.w, box.h) * .034, slide.device.shadow);
+    } else {
+      const frame = model.style === "mac"
+        ? drawMacFrame(ctx, box.x, box.y, box.w, box.h, slide.device.shadow * W * .035)
+        : deviceFrame(ctx, box.x, box.y, box.w, box.h, model, "metal", slide.device.shadow * W * .035, theme.palette.frameColor);
+      ctx.save();
+      roundRect(ctx, frame.screen.x, frame.screen.y, frame.screen.w, frame.screen.h, screenRadius(model, frame.screen.w));
+      ctx.clip();
+      ctx.fillStyle = "#101115";
+      ctx.fillRect(frame.screen.x, frame.screen.y, frame.screen.w, frame.screen.h);
+      const screen = fitImage(source, frame.screen);
+      source.draw(ctx, screen.x, screen.y, screen.w, screen.h);
+      ctx.restore();
+      // Captures may already contain system chrome. Keep their pixels intact.
+    }
+    ctx.restore();
+    if (hasCard && design.emphasis) {
+      const emphasis = design.emphasis;
+      const card = cropImage(image, emphasis.source);
+      const cardY = Math.max(.1, Math.min(.78, emphasis.source.y + emphasis.source.h / 2));
+      const region = px(wide
+        ? { x: .795, y: .24, w: .172, h: .52 }
+        : { x: side === "right" ? .526 : .054, y: .34 + cardY * .23, w: .42, h: .28 });
+      const cardBox = fitImage(card, region, Math.min(1, emphasis.scale / 1.2));
+      const start = { x: side === "left" && !wide ? box.x : box.x + box.w, y: box.y + box.h * cardY };
+      const end = { x: side === "left" && !wide ? cardBox.x + cardBox.w : cardBox.x, y: cardBox.y + cardBox.h / 2 };
+      const ink = readableOn(theme.palette.accent, slide.background.color, 3);
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = Math.max(.8, W * .002);
+      line(ctx, start.x, start.y, end.x, end.y);
+      ctx.fillStyle = ink;
+      dot(ctx, start.x, start.y, W * .004);
+      const pad = W * .007, radius = W * .018;
+      const plate = { x: cardBox.x - pad, y: cardBox.y - pad, w: cardBox.w + pad * 2, h: cardBox.h + pad * 2 };
+      ctx.fillStyle = theme.palette.bg;
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,.27)";
+      ctx.shadowBlur = W * .035;
+      ctx.shadowOffsetY = W * .014;
+      roundRect(ctx, plate.x, plate.y, plate.w, plate.h, radius + pad);
+      ctx.fill();
+      ctx.restore();
+      paintCapture(ctx, card, cardBox, radius, 0);
+    }
+  }
+  copy.draw();
+  opts.inspect?.({ headlineAt160: copy.headlineSize * 160 / W, copyContrast: copy.contrast, expandedCopy: extraCopy > 0 });
+}
+
+function paintCapture(ctx: Ctx, image: LoadedImage, box: Region, corner: number, shadow: number) {
+  const { x, y, w, h } = box;
+  ctx.save();
+  if (shadow) {
+    ctx.shadowColor = "rgba(0,0,0,.32)";
+    ctx.shadowBlur = w * .08 * shadow;
+    ctx.shadowOffsetY = w * .025 * shadow;
+    ctx.fillStyle = "#111111";
+    roundRect(ctx, x, y, w, h, corner);
+    ctx.fill();
+    ctx.shadowColor = "transparent";
+  }
+  roundRect(ctx, x, y, w, h, corner);
+  ctx.clip();
+  image.draw(ctx, x, y, w, h);
+  ctx.restore();
+}
+
 /* ── main render ──────────────────────────────────────────────────────── */
 
 export interface RenderOptions {
@@ -1730,6 +1922,15 @@ export interface RenderOptions {
   image: ScreenshotImage | undefined;
   loader: ImageLoader;
   fonts: FontsIndex;
+  locale?: string;
+  featureGraphic?: boolean;
+  inspect?: (metrics: RenderMetrics) => void;
+}
+
+export interface RenderMetrics {
+  headlineAt160: number;
+  copyContrast: number;
+  expandedCopy: boolean;
 }
 
 export async function renderSlide(opts: RenderOptions): Promise<void> {
@@ -1750,7 +1951,16 @@ export async function renderSlide(opts: RenderOptions): Promise<void> {
   // 3. Load image
   let img: Awaited<ReturnType<ImageLoader>> | null = null;
   if (opts.image) {
-    try { img = await opts.loader(opts.image.src); } catch { img = null; }
+    try { img = await opts.loader(opts.image.src); }
+    catch (error) {
+      if (slide.design) { ctx.restore(); throw error; }
+    }
+  }
+
+  if (slide.design) {
+    try { await renderAdaptive(opts, img); }
+    finally { ctx.restore(); }
+    return;
   }
 
   // 4. Compose by orientation

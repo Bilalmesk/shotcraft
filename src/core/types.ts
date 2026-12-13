@@ -16,6 +16,9 @@ export interface ScreenshotImage {
   src: string;
   width: number;
   height: number;
+  /** Reduced local copy used only in Studio previews. */
+  previewSrc?: string;
+  example?: boolean;
 }
 
 /** Slide-level text content. */
@@ -82,6 +85,50 @@ export interface Slide {
   background: BackgroundSpec;
   device: DeviceSpec;
   layout: LayoutSpec;
+  /** Adaptive composition data. Older projects continue using the theme renderer. */
+  design?: SlideDesign;
+}
+
+/** Screenshot or canvas coordinates, expressed as fractions of width and height. */
+export interface Region { x: number; y: number; w: number; h: number }
+
+export interface BackgroundLayer {
+  kind: "wash" | "panel" | "arc" | "artwork";
+  region: Region;
+  color?: string;
+  opacity: number;
+  /** Optional local supporting artwork. Never used as a replacement for the UI. */
+  src?: string;
+}
+
+export type AdaptiveLayout = "centered" | "feature" | "immersive" | "editorial";
+
+export interface SlideDirection {
+  composition: AdaptiveLayout;
+  source?: Region;
+  focal?: { x: number; y: number };
+  layers: BackgroundLayer[];
+  emphasis?: { source: Region; side: "left" | "right"; scale: number };
+  devicePlacement?: Region;
+}
+
+export interface SlideDesign extends SlideDirection {
+  purpose: string;
+  evidence?: string;
+  /** User controls remain intact when running Auto Design again. */
+  edited?: boolean;
+  targets?: Record<string, Partial<SlideDirection> & { device?: Partial<DeviceSpec> }>;
+}
+
+export interface CreativeDirection {
+  description?: string;
+  audience?: string;
+  iconId?: string;
+  locale: string;
+  targets: string[];
+  palette: ThemePalette;
+  fonts: ThemeFonts;
+  headlineWeight: number;
 }
 
 /** Design tokens for a theme — the only visual inputs the renderer needs. */
@@ -151,6 +198,7 @@ export interface ProjectFile {
   slides: Slide[];
   images: ScreenshotImage[];
   createdAt: string;
+  direction?: CreativeDirection;
 }
 
 export interface RenderRequest {

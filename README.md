@@ -32,6 +32,12 @@ Most screenshot tools are locked behind SaaS subscriptions and give you a handfu
 
 ## Using the studio
 
+Choose **Auto Design**, add your screenshots and select the store sizes. Add the app name and, if you have one, a short benefit or description in the intended language. An optional icon helps establish the brand colors. Generate the set, then open **Review set** to compare 160px previews or **Full size** to inspect export pixels.
+
+Use **Content** for copy, **Design** for composition, crops, floating detail cards, background layers and typography, and **Device** for framing. Design also offers per-format overrides. **Try another composition** changes the selected slide and keeps its copy. **Project** saves or opens a portable JSON with embedded originals. **Export** downloads numbered 8-bit RGB PNGs grouped by store size. A selected Google Play feature graphic uses the lead slide in a dedicated landscape composition.
+
+Studio analyzes the captures on-device for color, detail, likely duplicates and visual focus. It uses product facts you enter and keeps copy sparse when those facts are absent. The MCP workflow adds semantic image analysis through the connected agent.
+
 Open the page, upload your app screenshots, write the copy, pick a theme, then:
 
 1. **Edit** each slide — headline, subheadline, eyebrow tag, screenshot position/zoom inside the device frame.
@@ -49,7 +55,7 @@ Each theme carries a default composition; switch it per slide in **Design → Co
 | `split` | Headline above a full device, classic store layout |
 | `hero` | Oversized type, stage-lit device with a glow and floor rings |
 | `editorial` | Type column with an offset device and a hairline rule |
-| `store` | App icon, star rating and GET pill above the headline and device |
+| `store` | Accent rule above a compact headline and a large device |
 | `overlay` | Full-height device with a floating caption card over the bottom |
 | `minimal` | Small eyebrow, breathing device, single quiet line below |
 
@@ -86,20 +92,35 @@ In your agent config (e.g. `opencode.json`), add:
 | `list_devices` | Nine-model device catalog with hardware details |
 | `get_copy_ideas` | Headline formulas, eyebrow labels, 5-slide deck arc |
 | `recommend_theme` | Theme recommendation by app category |
+| `inspect_captures` | Return actual screenshot previews with stable capture IDs for visual reasoning |
+| `auto_design` | Build a portable editable project and render a review sheet |
+| `review_design` | Render at thumbnail size and optionally revise specific slides or deck styling |
 | Resources: `shotcraft://themes`, `shotcraft://sizes`, `shotcraft://vibes` |
 
 Every slide accepts `layout.composition` (`split`, `hero`, `editorial`, `store`, `overlay`, `minimal`) and `device.model` (e.g. `iphone-16-pro-max`, `iphone-se`, `pixel-9-pro`, `galaxy-s25`).
 
-### Example agent workflow
+### Auto Design agent workflow
 
-```
-1. get_copy_ideas            # write outcome-first copy
-2. recommend_theme "fitness" # pick Midnight Pro or Neon Athletic
-3. list_sizes                # confirm the required set
-4. generate_screenshots      # write the full zip-ready PNG set
+Load the `design_store_screenshots` prompt. Call `inspect_captures` with the local screenshot paths. Use the sheet to identify each visible outcome and choose which captures to include. Pass short, evidence-backed copy and optional normalized source regions to `auto_design`. Inspect the returned image and use `review_design` to adjust weak slides. Render any slide separately with `render_slide`, then call `generate_screenshots` with the final project path.
+
+A tested `generate_screenshots` invocation looks like this. Supply absolute paths when your MCP client starts the server outside the checkout.
+
+```json
+{
+  "name": "generate_screenshots",
+  "arguments": {
+    "projectPath": "test-output/auto-design/pine-ledger/project.json",
+    "sizes": ["play-phone", "iphone-6.9", "play-feature"],
+    "outDir": "test-output/auto-design/pine-ledger/exports"
+  }
+}
 ```
 
-The renderer is **isomorphic**: the browser editor, the CLI (`npm run cli`) and the MCP server all share `src/core/renderer.ts`, so output is byte-identical everywhere.
+`auto_design` and `review_design` provide the editable project and rendered preview paths. The export tool returns the PNG and ZIP paths. Saved projects can be reopened in Studio. Legacy theme-and-slide tool inputs are still supported.
+
+Studio, the CLI and MCP share `src/core/renderer.ts`. Different canvas hosts may rasterize edges and text slightly differently. Rendering runs offline in both hosts. Semantic screenshot interpretation and copy require a vision-capable MCP client or user-supplied product facts.
+
+To rerun the three-product demo after building MCP, save [Luca Bravo’s lake photograph](https://unsplash.com/photos/banff-national-park-canada-oV4bR3YoR_s) under `test-output/auto-design/assets/lake.jpg`, then run `node scripts/demo-auto-design.mjs`. The script builds local fixtures, calls the stdio server, checks PNG dimensions and ZIP contents, and writes each editable project and before-and-after sheet under `test-output/auto-design/`.
 
 ---
 

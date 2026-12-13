@@ -8,10 +8,10 @@ import { THEMES, THEME_VIBES, getTheme } from "../core/themes.js";
 import { el } from "./util.js";
 import { icon, openModal } from "./ui.js";
 import { makeFontMapper, renderSlide } from "../core/renderer.js";
-import { browserImageLoader } from "../core/renderer.js";
+import { browserImageLoader } from "./render-browser.js";
 import type { Ctx } from "../core/renderer.js";
 
-const loader = browserImageLoader();
+const loader = browserImageLoader;
 const fonts = makeFontMapper(new Set());
 
 /** Render a miniature 9:13 store screenshot using the real engine. */
