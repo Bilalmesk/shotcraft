@@ -270,25 +270,22 @@ store.subscribe(() => schedule());
 
 function openAbout() {
   const body = el("div", {},
-    el("p", {}, "ShotCraft is a free, open-source studio for designing App Store and Google Play screenshots. Everything runs in your browser — no account, no backend, no uploads."),
-    el("div", { class: "field-label" }, "What's inside"),
-    el("ul", { style: "margin:0;padding-left:18px;line-height:1.8;color:var(--fg-muted)" },
-      el("li", {}, `${THEMES.length} parametric themes across 10 vibes`),
-      el("li", {}, "Six compositions — split, hero, editorial, store, overlay, minimal"),
-      el("li", {}, "True-to-life frames: iPhone 16 Pro Max to SE, Pixel, Galaxy, iPad, MacBook"),
-      el("li", {}, "Every current store size for iOS, Google Play and Mac"),
-      el("li", {}, "Batch ZIP export with localized sets"),
-      el("li", {}, "An MCP server so AI agents can generate screenshots too")
+    el("p", {}, "Turn your original app captures into a coordinated store listing. Studio runs locally in your browser, and editable projects keep your full-resolution captures."),
+    el("ul", { style: "margin:0;padding-inline-start:18px;line-height:1.65;color:var(--fg-muted)" },
+      el("li", {}, el("strong", {}, "Auto Design"), " builds a set around your app’s colors. Adjust the copy, backdrop, crop, and floating UI highlights on each slide."),
+      el("li", {}, el("strong", {}, "Theme library"), ` offers ${THEMES.length} searchable themes with live previews on the current slide. Theme changes preserve Auto Design layouts and edits.`),
+      el("li", {}, el("strong", {}, "Store exports"), " include platform-specific device frames, a dedicated Google Play feature graphic, and ZIPs of full-resolution RGB PNGs."),
+      el("li", {}, el("strong", {}, "MCP"), " gives vision-capable agents the same renderer and project format to inspect captures, refine designs, and export locally.")
     ),
     el("div", { class: "divider" }),
-    el("p", { class: "hint" }, "Keyboard: ← / → to move between slides.")
+    el("p", { class: "hint" }, "Use ← or → to move between slides.")
   );
   const foot = el("div", { class: "modal-foot" },
     el("a", { class: "btn", href: "https://github.com/Bilalmesk/shotcraft", target: "_blank", rel: "noopener" }, icon("external", 15), "GitHub"),
     el("span", { class: "grow" }),
     el("span", { class: "hint" }, "MIT licensed")
   );
-  openModal("About ShotCraft", "Store screenshots, without the SaaS.", body, foot, { narrow: true });
+  openModal("About ShotCraft", "App Store and Google Play screenshot studio", body, foot, { narrow: true });
 }
 
 /* ── Keyboard shortcuts ────────────────────────────────────────────── */
