@@ -1,30 +1,27 @@
 /**
- * Screenshot image intake: validates, optionally downsizes huge captures, and
- * stores them as data URLs so the whole project stays in localStorage.
+ * Screenshot image intake preserves the original and makes a reduced Studio copy.
  */
 
 import type { ScreenshotImage } from "../core/types.js";
 import { uid } from "../core/project.js";
+import { ANALYSIS_SIZE, analyzePixels } from "../core/auto-design.js";
 
-const MAX_DIM = 1600; // store captures at a sane size; export scales up crisply
+const PREVIEW_DIM = 1100;
 
 export async function fileToImage(file: File): Promise<ScreenshotImage> {
   const dataUrl = await readFile(file);
-  const img = await loadImage(dataUrl);
-  let { naturalWidth: w, naturalHeight: h } = img;
-
-  let src = dataUrl;
-  if (w > MAX_DIM || h > MAX_DIM) {
-    const scale = MAX_DIM / Math.max(w, h);
-    w = Math.round(w * scale);
-    h = Math.round(h * scale);
-    src = downscale(img, w, h);
+  if (!/^data:image\/(?:png|jpeg|webp|avif|gif);base64,/i.test(dataUrl)) {
+    throw new Error(`Use a PNG, JPEG or WebP capture (${file.name}).`);
   }
+  const img = await loadImage(dataUrl);
+  const { naturalWidth: w, naturalHeight: h } = img;
+  const scale = PREVIEW_DIM / Math.max(w, h);
 
   return {
     id: uid("img"),
     name: file.name.replace(/\.[^.]+$/, ""),
-    src,
+    src: dataUrl,
+    previewSrc: scale < 1 ? downscale(img, Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale))) : undefined,
     width: w,
     height: h
   };
@@ -47,6 +44,15 @@ export function loadImage(src: string): Promise<HTMLImageElement> {
     img.onerror = () => reject(new Error("Could not decode image"));
     img.src = src;
   });
+}
+
+export async function analyzeImage(image: ScreenshotImage) {
+  const img = await loadImage(image.previewSrc ?? image.src);
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = ANALYSIS_SIZE;
+  const ctx = canvas.getContext("2d")!;
+  ctx.drawImage(img, 0, 0, ANALYSIS_SIZE, ANALYSIS_SIZE);
+  return analyzePixels(ctx.getImageData(0, 0, ANALYSIS_SIZE, ANALYSIS_SIZE).data);
 }
 
 function downscale(img: HTMLImageElement, w: number, h: number): string {
@@ -89,7 +95,7 @@ export function sampleImage(): ScreenshotImage {
   ctx.beginPath();
   ctx.arc(w - 90, h - 90, 46, 0, Math.PI * 2);
   ctx.fill();
-  return { id: uid("img"), name: "Sample", src: c.toDataURL("image/png"), width: w, height: h };
+  return { id: uid("img"), name: "Sample", src: c.toDataURL("image/png"), width: w, height: h, example: true };
 }
 
 function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {

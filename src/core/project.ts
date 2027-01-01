@@ -50,6 +50,29 @@ export function makeProject(name = "Untitled app"): ProjectFile {
 /** Apply a theme to every slide, preserving user text and images. */
 export function applyTheme(project: ProjectFile, themeId: string): ProjectFile {
   const theme = getTheme(themeId);
+  const direction = project.direction;
+  if (direction) {
+    const recolor = (layers: NonNullable<Slide["design"]>["layers"]) => layers.map((layer) =>
+      layer.color === direction.palette.accent ? { ...layer, color: theme.palette.accent } : layer);
+    return {
+      ...project, themeId: theme.id,
+      direction: {
+        ...direction, palette: theme.palette, fonts: theme.fonts,
+        headlineWeight: ["DM Serif Display", "Archivo Black"].includes(theme.fonts.headline) ? 400 : theme.defaultText.headline.weight
+      },
+      slides: project.slides.map((slide) => ({
+        ...slide,
+        background: { ...theme.background, decorate: false },
+        design: slide.design && {
+          ...slide.design,
+          layers: recolor(slide.design.layers),
+          targets: slide.design.targets && Object.fromEntries(Object.entries(slide.design.targets).map(([key, override]) => [
+            key, override.layers ? { ...override, layers: recolor(override.layers) } : override
+          ]))
+        }
+      }))
+    };
+  }
   return {
     ...project,
     themeId: theme.id,

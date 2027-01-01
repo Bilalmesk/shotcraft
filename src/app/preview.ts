@@ -7,32 +7,33 @@ import type { EditorState } from "./store.js";
 import { getTheme } from "../core/themes.js";
 import { getTarget, previewSize } from "./targets.js";
 import { drawToCanvas } from "./render-browser.js";
-
-let renderToken = 0;
+import { forTarget, projectTheme, targetSlides } from "../core/auto-design.js";
 
 export function imageSrcFor(state: EditorState, imageId?: string): string | undefined {
   if (!imageId) return undefined;
-  return state.project.images.find((i) => i.id === imageId)?.src;
+  const image = state.project.images.find((i) => i.id === imageId);
+  return image?.previewSrc ?? image?.src;
 }
 
-async function paint(canvas: HTMLCanvasElement, state: EditorState, index: number, long: number): Promise<void> {
-  const token = ++renderToken;
-  const slide = state.project.slides[index];
-  if (!slide) return;
-  const theme = getTheme(state.project.themeId);
+export async function paintPreview(canvas: HTMLCanvasElement, state: EditorState, index: number, long: number): Promise<void> {
   const target = getTarget(state.targetId);
+  const slide = targetSlides(state.project, target)[index] ?? targetSlides(state.project, target)[0];
+  if (!slide) return;
+  const theme = projectTheme(state.project, getTheme(state.project.themeId));
   const { width, height } = previewSize(target, long);
+  canvas.setAttribute("role", "img");
+  canvas.setAttribute("aria-label", slide.text.headline || slide.design?.purpose || "Store screenshot preview");
   await drawToCanvas({
-    canvas, slide, theme, width, height,
-    imageSrc: imageSrcFor(state, slide.imageId)
+    canvas, slide: forTarget(slide, target), theme, width, height,
+    imageSrc: imageSrcFor(state, slide.imageId), locale: state.project.direction?.locale,
+    featureGraphic: target.id === "play-feature"
   });
-  void token;
 }
 
 export async function renderStage(canvas: HTMLCanvasElement, state: EditorState): Promise<void> {
-  await paint(canvas, state, state.activeSlide, 760);
+  await paintPreview(canvas, state, state.activeSlide, 760);
 }
 
 export async function renderThumb(canvas: HTMLCanvasElement, state: EditorState, index: number): Promise<void> {
-  await paint(canvas, state, index, 180);
+  await paintPreview(canvas, state, index, 220);
 }

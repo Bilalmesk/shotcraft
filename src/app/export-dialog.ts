@@ -5,22 +5,25 @@
 import type { EditorState } from "./store.js";
 import { getTheme } from "../core/themes.js";
 import { allTargets } from "./targets.js";
-import { buildZip, exportAll } from "./export.js";
+import { exportAll } from "./export.js";
 import { el } from "./util.js";
-import { checkbox, icon, openModal } from "./ui.js";
+import { icon, openModal } from "./ui.js";
 import { toast } from "./toast.js";
+import { targetSlides } from "../core/auto-design.js";
 
 export function openExportDialog(state: EditorState): void {
   const targets = allTargets();
   const selected = new Set<string>();
   // Default: the required set.
-  for (const t of targets) if (t.required) selected.add(t.id);
+  for (const t of targets) {
+    if (state.project.direction?.targets.includes(t.id) ?? t.required) selected.add(t.id);
+  }
 
   const list = el("div", { class: "target-list" });
 
   const progress = el("div", { class: "progress" }, el("i"));
   progress.hidden = true;
-  const progressText = el("div", { class: "hint", style: "margin-top:8px" }, "");
+  const progressText = el("div", { class: "hint", role: "status", style: "margin-top:8px" }, "");
 
   for (const t of targets) {
     const input = el("input", { type: "checkbox" }) as HTMLInputElement;
@@ -43,57 +46,31 @@ export function openExportDialog(state: EditorState): void {
 
   const countLabel = el("span", { class: "hint" }, "");
   function updateCount() {
-    const n = selected.size;
-    countLabel.textContent = `${n} size${n === 1 ? "" : "s"} × ${state.project.slides.length} slide${state.project.slides.length === 1 ? "" : "s"} = ${n * state.project.slides.length} PNGs`;
+    const count = targets.filter((t) => selected.has(t.id)).reduce((sum, t) => sum + targetSlides(state.project, t).length, 0);
+    countLabel.textContent = `${count} PNG${count === 1 ? "" : "s"}`;
   }
   updateCount();
 
-  const applyGuides = checkbox("Clip to safe area", false, () => { /* reserved */ });
-
   const body = el("div", {},
     el("p", { class: "hint", style: "margin-top:0" },
-      "Every file is rendered at full store resolution with the current theme. PNG, no transparency, sRGB."),
+      "Each file renders at full store resolution as an opaque sRGB PNG."),
     list,
     el("div", { class: "divider" }),
-    applyGuides,
     progress,
     progressText
   );
 
   const closeBtn = el("button", { class: "btn ghost" }, "Cancel");
   const downloadBtn = el("button", { class: "btn primary" }, icon("download"), "Export ZIP");
-  const pdfBtn = el("button", { class: "btn" }, "Preview in ZIP"); // placeholder
 
   const foot = el("div", { class: "modal-foot" },
     countLabel,
     el("span", { class: "grow" }),
-    closeBtn, pdfBtn, downloadBtn
+    closeBtn, downloadBtn
   );
 
   const modal = openModal("Export", "Store-ready PNGs, packaged in one ZIP.", body, foot, { wide: true });
   closeBtn.addEventListener("click", modal.close);
-
-  pdfBtn.addEventListener("click", async () => {
-    if (selected.size === 0) { toast("Select at least one size", true); return; }
-    progress.hidden = false;
-    const bar = progress.querySelector("i") as HTMLElement;
-    const targetList = targets.filter((t) => selected.has(t.id));
-    try {
-      const result = await buildZip({
-        project: state.project,
-        theme: getTheme(state.project.themeId),
-        targets: targetList,
-        onProgress: (done, total, label) => {
-          bar.style.width = `${(done / total) * 100}%`;
-          progressText.textContent = `${done}/${total} · ${label}`;
-        }
-      });
-      progressText.textContent = `${result.files} files ready. Choose “Export ZIP” to download.`;
-    } catch (e) {
-      progress.hidden = true;
-      toast(`Export failed: ${(e as Error).message}`, true);
-    }
-  });
 
   downloadBtn.addEventListener("click", async () => {
     if (selected.size === 0) { toast("Select at least one size", true); return; }

@@ -8,6 +8,7 @@ import type { ExportTarget, ProjectFile, Slide, Theme } from "../core/types.js";
 import { EXPORT_TARGETS } from "../core/specs.js";
 import { downloadBlob, renderToBlob } from "./render-browser.js";
 import { slug } from "./util.js";
+import { forTarget, projectTheme, targetSlides } from "../core/auto-design.js";
 
 export interface ExportOptions {
   project: ProjectFile;
@@ -32,25 +33,26 @@ function imageSrcFor(slide: Slide, project: ProjectFile): string | undefined {
 export async function buildZip(opts: ExportOptions): Promise<ExportResult> {
   const zip = new JSZip();
   const { project, theme, targets } = opts;
-  const total = targets.length * project.slides.length;
+  const total = targets.reduce((sum, target) => sum + targetSlides(project, target).length, 0);
   let done = 0;
 
   for (const target of targets) {
-    const dir = zip.folder(slug(target.label))!;
-    for (let i = 0; i < project.slides.length; i++) {
-      const slide = project.slides[i]!;
+    const dir = zip.folder(target.id)!;
+    const slides = targetSlides(project, target);
+    for (const [i, slide] of slides.entries()) {
       const blob = await renderToBlob({
-        canvas: document.createElement("canvas"),
-        slide,
-        theme,
+        slide: forTarget(slide, target),
+        theme: projectTheme(project, theme),
         width: target.width,
         height: target.height,
-        imageSrc: imageSrcFor(slide, project)
+        imageSrc: imageSrcFor(slide, project),
+        locale: project.direction?.locale,
+        featureGraphic: target.id === "play-feature"
       });
       const filename = `${String(i + 1).padStart(2, "0")}-${slug(slide.text.headline || "slide")}.png`;
       dir.file(filename, blob);
       done += 1;
-      opts.onProgress?.(done, total, `${target.label} · ${i + 1}/${project.slides.length}`);
+      opts.onProgress?.(done, total, `${target.label} · ${i + 1}/${slides.length}`);
     }
   }
 
@@ -74,15 +76,16 @@ export async function exportSingle(
   target: ExportTarget,
   slideIndex: number
 ): Promise<void> {
-  const slide = project.slides[slideIndex];
+  const slide = targetSlides(project, target)[slideIndex] ?? targetSlides(project, target)[0];
   if (!slide) return;
   const blob = await renderToBlob({
-    canvas: document.createElement("canvas"),
-    slide,
-    theme,
+    slide: forTarget(slide, target),
+    theme: projectTheme(project, theme),
     width: target.width,
     height: target.height,
-    imageSrc: imageSrcFor(slide, project)
+    imageSrc: imageSrcFor(slide, project),
+    locale: project.direction?.locale,
+    featureGraphic: target.id === "play-feature"
   });
   downloadBlob(blob, `${slug(project.name)}-${slug(target.label)}-${slideIndex + 1}.png`);
 }

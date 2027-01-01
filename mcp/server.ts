@@ -8,7 +8,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import * as z from "zod/v4";
-import { writeFile, mkdir, readFile } from "node:fs/promises";
+import { writeFile, mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
@@ -18,10 +18,15 @@ import { EXPORT_TARGETS, findTarget, targetsFor } from "../src/core/specs.js";
 import { COPY_FORMULAS, EYEBROW_IDEAS, DECK_ARC } from "../src/core/copy.js";
 import type { Slide, Theme, ScreenshotImage, Platform } from "../src/core/types.js";
 import { DEVICES } from "../src/core/devices.js";
+import { directionSchema, slideDesignSchema } from "../src/core/design-schema.js";
+import { forTarget, projectTheme, targetSlides } from "../src/core/auto-design.js";
+import { makeProject } from "../src/core/project.js";
+import { exportDesign, projectTargets, readDesign, registerAutoDesign, renderProjectSlide, result } from "./auto-design.js";
 
 const server = new McpServer({ name: "shotcraft", version: "1.0.0" });
 
 registerFonts();
+registerAutoDesign(server);
 
 /* ── helpers ───────────────────────────────────────────────────────── */
 
@@ -29,7 +34,7 @@ const deviceStyleEnum = z.enum(["iphone", "android", "ipad", "mac", "frameless"]
 
 const layoutSchema = z.object({
   composition: z.enum(["split", "hero", "editorial", "store", "overlay", "minimal"]).optional()
-    .describe("Frame composition: split (text above device), hero (stage-lit device), editorial (text column), store (App Store chrome), overlay (floating card), minimal"),
+    .describe("Frame composition: split (text above device), hero (stage-lit device), editorial (text column), store (accent rule and large device), overlay (floating caption), minimal"),
   textPlacement: z.enum(["top", "bottom", "left", "right", "center-overlay", "behind"]).optional(),
   deviceAlign: z.number().min(-1).max(1).optional().describe("Horizontal device alignment: -1 left, 0 center, 1 right"),
   deviceScale: z.number().min(0.4).max(1).optional().describe("Device size as a fraction of available space"),
@@ -59,7 +64,8 @@ const slideSchema = z.object({
   screenshotPath: z.string().optional().describe("Path to a screenshot image file to emboss in the device (PNG/JPG)"),
   layout: layoutSchema,
   device: deviceSchema,
-  background: backgroundSchema
+  background: backgroundSchema,
+  design: slideDesignSchema.optional()
 });
 
 function buildSlide(input: z.infer<typeof slideSchema>, theme: Theme, index: number, images: ScreenshotImage[]): Slide {
@@ -74,8 +80,9 @@ function buildSlide(input: z.infer<typeof slideSchema>, theme: Theme, index: num
   const eyebrow = input.eyebrow && input.eyebrow.trim().toLowerCase() === input.headline.trim().toLowerCase() ? undefined : input.eyebrow;
   const layoutMerge = { ...theme.layout, ...(input.layout ?? {}) };
   return {
-    id: `slide_${index}_${Math.random().toString(36).slice(2, 7)}`,
+    id: `slide_${index}`,
     imageId,
+    design: input.design,
     text: { headline: input.headline, subheadline: input.subheadline, eyebrow },
     background: { ...theme.background, ...(input.background ?? {}) } as Slide["background"],
     device: { style: "iphone", shadow: 1, zoom: 1, offsetY: 0, ...(input.device ?? {}) },
@@ -181,27 +188,40 @@ server.registerTool(
   {
     title: "Generate store screenshots",
     description:
-      "Render one full store screenshot set (all slides × all selected sizes) as PNG files. This is the main tool: given a theme, copy per slide, optional screenshot files, and output sizes, it writes finished store-ready images to disk.",
+      "Export an editable Auto Design project to numbered RGB PNGs and a ZIP using projectPath. Existing theme and slides inputs also render directly.",
     inputSchema: z.object({
-      theme: z.string().describe("Theme id from list_themes, e.g. midnight-pro"),
+      projectPath: z.string().optional().describe("Editable project.json from auto_design, review_design or Studio"),
+      direction: directionSchema.optional(),
+      theme: z.string().optional().describe("Theme id from list_themes, e.g. midnight-pro"),
       appName: z.string().optional().describe("Used for the output folder name"),
-      slides: z.array(slideSchema).min(1).max(10).describe("One entry per screenshot slide, in display order"),
+      slides: z.array(slideSchema).min(1).max(10).optional().describe("One entry per screenshot slide, in display order"),
       sizes: z.array(z.string()).optional().describe("Export target ids from list_sizes. Defaults to the required set for both stores."),
       platform: z.enum(["ios", "android", "mac", "all"]).optional().describe("Convenience: render the common set for a platform if sizes is omitted"),
       outDir: z.string().optional().describe("Directory to write PNGs into. Defaults to ./shotcraft-out/<app>")
     })
   },
-  async ({ theme, appName, slides, sizes, platform: platformArg, outDir }) => {
+  async ({ projectPath, direction, theme, appName, slides, sizes, platform: platformArg, outDir }) => {
+    if (projectPath) {
+      const project = await readDesign(projectPath);
+      const dir = resolveOutDir(outDir, "design");
+      const targets = projectTargets(project, sizes);
+      return result({ projectPath: resolve(projectPath), ...await exportDesign(project, targets, dir) });
+    }
+    if (!theme || !slides) throw new Error("Provide projectPath or both theme and slides.");
     const th = getTheme(theme);
     if (!THEMES_BY_ID[theme]) {
       return textResult(`Unknown theme "${theme}". Use list_themes to see valid ids. Defaulting is disabled so you get what you asked for.`);
     }
 
-    const chosen = pickTargets(sizes, platformArg);
+    const chosen = direction ? projectTargets({ ...makeProject(), direction }, sizes) : pickTargets(sizes, platformArg);
     if (chosen.length === 0) return textResult("No valid sizes selected.");
 
     const images: ScreenshotImage[] = [];
     const builtSlides = slides.map((s, i) => buildSlide(s, th, i, images));
+    if (direction || builtSlides.some((slide) => slide.design)) {
+      const project = { ...makeProject(appName), themeId: theme, direction, slides: builtSlides, images };
+      return result(await exportDesign(project, chosen, resolveOutDir(outDir, "design")));
+    }
 
     // Validate screenshot paths up front for a clear error.
     for (const img of images) {
@@ -225,7 +245,7 @@ server.registerTool(
           const meta = images.find((m) => m.id === slide.imageId)!;
           image = await loadImageMeta(meta);
         }
-        const png = await renderToPng({ slide, theme: th, width: target.width, height: target.height, image, stamp: "made with shotcraft MCP" });
+        const png = await renderToPng({ slide, theme: th, width: target.width, height: target.height, image });
         const file = join(sub, `${String(i + 1).padStart(2, "0")}-${safeName(slide.text.headline)}.png`);
         await writeFile(file, png);
         written.push(file);
@@ -250,33 +270,50 @@ server.registerTool(
     title: "Render a single slide",
     description: "Render one slide to a single PNG. Fast way to preview a design before rendering a whole set.",
     inputSchema: z.object({
-      theme: z.string(),
-      headline: z.string(),
-      subheadline: z.string().optional(),
-      eyebrow: z.string().optional(),
-      screenshotPath: z.string().optional(),
+      ...slideSchema.partial().shape,
+      projectPath: z.string().optional().describe("Editable project.json from auto_design, review_design or Studio"),
+      index: z.number().int().min(1).optional().describe("One-based slide index"),
+      preview: z.boolean().optional().describe("Return a compact PNG for visual inspection"),
+      direction: directionSchema.optional(),
+      theme: z.string().optional(),
       size: z.string().optional().describe("Export target id, e.g. iphone-6.9"),
-      width: z.number().optional(),
-      height: z.number().optional(),
+      width: z.number().int().min(1).max(8000).optional(),
+      height: z.number().int().min(1).max(8000).optional(),
       out: z.string().describe("Output PNG file path")
     })
   },
-  async ({ theme, headline, subheadline, eyebrow, screenshotPath, size, width, height, out }) => {
+  async ({ projectPath, index, preview, direction, theme, size, width, height, out, ...input }) => {
+    const outPath = resolve(out);
+    if (projectPath) {
+      const project = await readDesign(projectPath);
+      const target = projectTargets(project, size ? [size] : undefined)[0]!;
+      const slide = targetSlides(project, target)[(index ?? 1) - 1];
+      if (!slide) throw new Error("No slide at that index for the selected target.");
+      const png = await renderProjectSlide(project, slide, target, preview ? 480 : undefined);
+      await mkdir(dirname(outPath), { recursive: true });
+      await writeFile(outPath, png);
+      return result({ path: outPath, target: target.id, projectPath: resolve(projectPath) }, preview ? png : undefined);
+    }
+    if (!theme || input.headline === undefined) throw new Error("Provide projectPath or both theme and headline.");
     const th = getTheme(theme);
     const target = size ? findTarget(size) : undefined;
     const W = width ?? target?.width ?? 1320;
     const H = height ?? target?.height ?? 2868;
 
     const images: ScreenshotImage[] = [];
-    const slide = buildSlide({ headline, subheadline, eyebrow, screenshotPath }, th, 0, images);
+    const slide = buildSlide({ ...input, headline: input.headline }, th, 0, images);
     let image: ScreenshotImage | undefined;
     if (slide.imageId) image = await loadImageMeta(images[0]!);
 
-    const png = await renderToPng({ slide, theme: th, width: W, height: H, image, stamp: "made with shotcraft MCP" });
-    const outPath = resolve(out);
+    const ratio = preview ? Math.min(1, 480 / W) : 1;
+    const png = await renderToPng({
+      slide: target ? forTarget(slide, target) : slide, theme: projectTheme({ ...makeProject(), direction }, th),
+      width: Math.round(W * ratio), height: Math.round(H * ratio), image, locale: direction?.locale,
+      featureGraphic: target?.id === "play-feature"
+    });
     await mkdir(dirname(outPath), { recursive: true });
     await writeFile(outPath, png);
-    return textResult(`Wrote ${outPath} (${W}×${H}, theme "${th.name}").`);
+    return preview ? result({ path: outPath }, png) : textResult(`Wrote ${outPath} (${W}×${H}, theme "${th.name}").`);
   }
 );
 
@@ -346,27 +383,23 @@ server.registerPrompt(
   "design_store_screenshots",
   {
     title: "Design a store screenshot set",
-    description: "Guides an agent through producing a full, ASO-strong screenshot deck for an app.",
+      description: "Guides a vision-capable agent from real captures through art direction, visual review and store export.",
     argsSchema: {
       app: z.string().describe("App name and one-line description"),
-      category: z.string().describe("App category, e.g. 'habits', 'dating', 'dev tools'")
+      category: z.string().optional().describe("Optional app category"),
+      request: z.string().optional().describe("Requested language, exact image count, targets and local paths")
     }
   },
-  ({ app, category }) => ({
+  ({ app, category, request }) => ({
     messages: [{
       role: "user",
       content: {
         type: "text",
-        text: `You are an ASO designer. Produce a 5-slide App Store / Play Store screenshot set for: ${app} (category: ${category}).
-
-Steps:
-1. Call get_copy_ideas and recommend_theme to ground your choices.
-2. Choose a theme id and explain the fit in one line.
-3. Write 5 slides following the deck arc (hook, problem, solution, proof, CTA). Each slide: headline (<= 8 words), optional subheadline and eyebrow.
-4. Call list_sizes and pick the required set plus any platform-specific sizes that matter.
-5. Call generate_screenshots with the theme, slides and sizes. Report the output folder.
-
-Keep headlines outcome-focused and legible at thumbnail size.`
+        text: `Make professional App Store or Google Play screenshots for ${app}${category ? ` (${category})` : ""}. ${request ?? ""}
+1. Call inspect_captures with the user's local paths and view the actual images. Identify the audience, brand, lead outcome and distinct supporting benefits. Flag loading, splash and repeated screens. Ask one question if a claim requires missing facts.
+2. Call auto_design with per-capture evidence, short benefit headlines in the requested language, and any important source regions. A region is normalized x/y/w/h. Use exclusion for unhelpful images and respect exact counts. Never invent features, reviews or prices and never redraw the UI.
+3. Inspect the returned preview sheet. Compare at least two substantially different layouts where the result is weak. Use review_design to refine only those slides. Check actual images at thumbnail size and with render_slide for individual previews. Consider text clipping, legibility, system chrome, cropping and UI obstruction.
+4. Use list_sizes to confirm targets. Use generate_screenshots with the revised projectPath and requested sizes. Treat play-feature as its own format. Deliver the editable project, the preview and final PNG/ZIP paths.`
       }
     }]
   })
@@ -410,6 +443,3 @@ main().catch((err) => {
   process.stderr.write(`shotcraft-mcp fatal: ${String(err)}\n`);
   process.exit(1);
 });
-
-void readFile;
-void join;

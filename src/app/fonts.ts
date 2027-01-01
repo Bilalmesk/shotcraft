@@ -12,6 +12,8 @@ export interface FontDef {
 
 const FONTS: FontDef[] = [
   { family: "Inter", url: "fonts/Inter-Variable.ttf", weight: "100 900" },
+  { family: "Noto Sans Arabic", url: "fonts/NotoSansArabic-Variable.ttf", weight: "100 900" },
+  { family: "Noto Sans Hebrew", url: "fonts/NotoSansHebrew-Variable.ttf", weight: "100 900" },
   { family: "Space Grotesk", url: "fonts/SpaceGrotesk-Variable.ttf", weight: "300 700" },
   { family: "Playfair Display", url: "fonts/PlayfairDisplay-Variable.ttf", weight: "400 900" },
   { family: "Playfair Display", url: "fonts/PlayfairDisplay-Italic-Variable.ttf", weight: "400 900", style: "italic" },

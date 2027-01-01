@@ -4,11 +4,13 @@
  */
 
 import type { Store, EditorState } from "./store.js";
+import { paintAdaptiveDesign } from "./design-inspector.js";
+import { fileToImage } from "./images.js";
+import { toast } from "./toast.js";
 import type { Slide, Platform } from "../core/types.js";
 import { getTheme } from "../core/themes.js";
 import { getDevicesByPlatform } from "../core/devices.js";
 import { COPY_FORMULAS, EYEBROW_IDEAS } from "../core/copy.js";
-import { fileToImage } from "./images.js";
 import { el } from "./util.js";
 import { icon, field, textInput, textArea, range, select, checkbox, openModal } from "./ui.js";
 
@@ -39,18 +41,30 @@ export function buildInspector(store: Store, rerender: () => void): HTMLElement 
     tabBar.append(b);
   }
 
+  let previousSlide: string | undefined;
   function paint() {
     const state = store.get();
     const slide = state.project.slides[state.activeSlide];
+    const focused = document.activeElement as HTMLElement | null;
+    if (slide?.id === previousSlide && focused && body.contains(focused)
+      && focused.matches("textarea, input:not([type]), input[type=text], input[type=range]")) return;
+    const openDetails = slide?.id === previousSlide ? [...body.querySelectorAll("details[open]")].map((item) => item.querySelector("summary")?.textContent) : [];
+    previousSlide = slide?.id;
     body.replaceChildren();
     if (!slide) {
       body.append(el("div", { class: "empty-state" }, "No slide selected"));
       return;
     }
     if (tab === "content") paintContent(body, store, slide, state);
-    else if (tab === "design") paintDesign(body, store, slide);
+    else if (tab === "design") {
+      if (slide.design) paintAdaptiveDesign(body, store, slide);
+      else paintDesign(body, store, slide);
+    }
     else if (tab === "device") paintDevice(body, store, slide);
     else paintAssets(body, store, slide, state);
+    for (const item of body.querySelectorAll("details")) {
+      item.open = openDetails.includes(item.querySelector("summary")?.textContent);
+    }
   }
 
   const node = el("aside", { class: "panel right" },
@@ -83,6 +97,7 @@ function paintContent(root: HTMLElement, store: Store, slide: Slide, state: Edit
     field("Eyebrow", eyebrow),
     field("Headline", headline),
     field("Subheadline", sub),
+    ...(slide.design ? [el("p", { class: "hint" }, slide.design.evidence ?? slide.design.purpose)] : []),
     copyIdeasButton(store, slide),
     el("div", { class: "divider" }),
     el("div", { class: "hint" }, "Tip: the first slide usually carries your strongest outcome. Keep headlines under ~8 words.")
@@ -352,11 +367,11 @@ function paintAssets(root: HTMLElement, store: Store, slide: Slide, state: Edito
         const files = Array.from(inp.files ?? []);
         const made = [];
         for (const f of files) made.push(await fileToImage(f));
-        store.patchProject({ images: [...state.project.images, ...made] });
+        store.patchProject({ images: [...store.get().project.images, ...made] });
         const first = made[0];
         if (first) store.patchSlide((s) => ({ ...s, imageId: first.id }));
         onRerender();
-      })();
+      })().catch((error) => toast((error as Error).message, true));
     });
     inp.click();
   });

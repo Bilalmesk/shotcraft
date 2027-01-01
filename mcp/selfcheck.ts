@@ -34,8 +34,8 @@ async function main() {
       });
       const okMagic = png.subarray(0, 4).equals(PNG_MAGIC);
       const notBlank = png.length > 5000;
-      const dimensions = png.readUInt32BE(16) === w && png.readUInt32BE(20) === h;
-      const status = dimensions && okMagic && notBlank ? "ok " : "FAIL";
+      const exactRgb = png.readUInt32BE(16) === w && png.readUInt32BE(20) === h && png[24] === 8 && png[25] === 2;
+      const status = okMagic && notBlank && exactRgb ? "ok " : "FAIL";
       if (status === "FAIL") failures++;
       console.log(`[${status}] ${theme.id.padEnd(18)} ${label.padEnd(14)} ${w}×${h}  ${(png.length / 1024).toFixed(0)}KB`);
     }

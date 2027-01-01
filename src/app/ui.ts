@@ -122,10 +122,16 @@ export function field(label: string, control: HTMLElement, valueLabel?: string):
   const f = el("div", { class: "field" });
   const lab = el("label", {});
   lab.append(document.createTextNode(label));
+  if (control.matches("input,select,textarea")) {
+    control.id ||= `field-${++fieldId}`;
+    lab.htmlFor = control.id;
+  }
   if (valueLabel !== undefined) lab.append(el("span", { class: "val" }, valueLabel));
   f.append(lab, control);
   return f;
 }
+
+let fieldId = 0;
 
 export function textInput(value: string, placeholder: string, onInput: (v: string) => void): HTMLInputElement {
   const input = el("input", { class: "input", value, placeholder }) as HTMLInputElement;
