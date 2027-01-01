@@ -291,6 +291,7 @@ function openAbout() {
 /* ── Keyboard shortcuts ────────────────────────────────────────────── */
 
 document.addEventListener("keydown", (e) => {
+  if (document.querySelector("#modal-root .modal")) return;
   const tag = (e.target as HTMLElement)?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
   const s = store.get();

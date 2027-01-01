@@ -8,6 +8,15 @@ import { getTarget, previewSize } from "./targets.js";
 import { el } from "./util.js";
 import { field, openModal, select } from "./ui.js";
 
+const storageKey = "shotcraft.favorites.v1";
+const favorites = new Set<string>();
+try {
+  const saved: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+  if (Array.isArray(saved)) {
+    for (const t of THEMES) if (saved.includes(t.id)) favorites.add(t.id);
+  }
+} catch { /* Storage is optional. */ }
+
 const featured = new Set(ADDITIONAL_THEMES.map((theme) => theme.id));
 const library = [...THEMES.filter((theme) => featured.has(theme.id)), ...THEMES.filter((theme) => !featured.has(theme.id))];
 
@@ -20,6 +29,13 @@ export function openThemeGallery(state: EditorState, onPick: (id: string) => voi
     { value: "", label: "All styles" },
     ...THEME_VIBES.map((value) => ({ value, label: value[0]!.toUpperCase() + value.slice(1) }))
   ], "", render);
+  const saved = el("button", { class: "chip", type: "button", "aria-pressed": "false" }, "★ Favorites");
+  let onlySaved = false;
+  saved.addEventListener("click", () => {
+    onlySaved = !onlySaved;
+    saved.setAttribute("aria-pressed", String(onlySaved));
+    render();
+  });
   const status = el("p", { class: "hint", role: "status" });
   const observer = new IntersectionObserver((entries) => {
     for (const entry of entries) {
@@ -51,9 +67,9 @@ export function openThemeGallery(state: EditorState, onPick: (id: string) => voi
     observer.disconnect();
     grid.replaceChildren();
     const words = query.value.trim().toLowerCase().split(/\s+/);
-    const list = library.filter((theme) => (!filter.value || theme.vibe === filter.value) &&
+    const list = library.filter((theme) => (!onlySaved || favorites.has(theme.id)) && (!filter.value || theme.vibe === filter.value) &&
       words.every((word) => `${theme.name} ${theme.vibe} ${theme.blurb}`.toLowerCase().includes(word)));
-    status.textContent = list.length ? `${list.length} theme${list.length === 1 ? "" : "s"}` : "No matching themes.";
+    status.textContent = list.length ? `${list.length} theme${list.length === 1 ? "" : "s"}` : onlySaved && !favorites.size ? "Star a theme to save it here." : "No matching themes.";
     for (const theme of list) {
       const canvas = el("canvas", { "data-theme": theme.id, "aria-hidden": "true" });
       const preview = el("div", { class: "theme-preview" }, canvas);
@@ -66,12 +82,31 @@ export function openThemeGallery(state: EditorState, onPick: (id: string) => voi
         el("div", { class: "blurb" }, theme.blurb)
       ));
       card.addEventListener("click", () => { onPick(theme.id); modal.close(); });
-      grid.append(card);
+      const star = el("button", {
+        class: "chip theme-star", type: "button", "aria-label": "Favorite " + theme.name,
+        "aria-pressed": String(favorites.has(theme.id))
+      }, favorites.has(theme.id) ? "★" : "☆");
+      star.addEventListener("click", () => {
+        if (favorites.has(theme.id)) favorites.delete(theme.id);
+        else favorites.add(theme.id);
+        try { localStorage.setItem(storageKey, JSON.stringify([...favorites])); }
+        catch { /* Favorites still work for this session. */ }
+        if (onlySaved) {
+          const index = list.indexOf(theme);
+          render();
+          const stars = grid.querySelectorAll<HTMLButtonElement>(".theme-star");
+          (stars[index] ?? stars[index - 1] ?? saved).focus();
+        } else {
+          star.setAttribute("aria-pressed", String(favorites.has(theme.id)));
+          star.textContent = favorites.has(theme.id) ? "★" : "☆";
+        }
+      });
+      grid.append(el("div", { class: "theme-item" }, card, star));
       observer.observe(canvas);
     }
   }
 
-  const body = el("div", {}, el("div", { class: "design-fields" }, field("Search themes", query), field("Style", filter)), status, grid);
+  const body = el("div", {}, el("div", { class: "design-fields" }, field("Search themes", query), field("Style", filter)), saved, status, grid);
   const modal = openModal("Theme library", "Preview each theme on the current slide.", body, null, {
     wide: true, onClose: () => observer.disconnect()
   });

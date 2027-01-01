@@ -554,6 +554,137 @@ const COMPOSITIONS: Record<string, NonNullable<Theme["layout"]["composition"]>> 
   "desert-dusk": "hero"
 };
 
+export const STUDIO_THEMES = [
+  T(
+    "tidal-ink", "Tidal Ink", "dark",
+    "Deep petrol with flowing cyan lines for audio and analytics.",
+    { bg: "#042632", bg2: "#08111F", fg: "#FFFAEF", fgMuted: "#E4DFEA", accent: "#13E4D7", onAccent: "#101219", frameColor: "#171921", decor: "#106475" },
+    ["tidal-lines", "stars"],
+    { composition: "hero", deviceScale: 0.98, tilt: 4 },
+    { headline: "Space Grotesk", body: "Inter", accent: "JetBrains Mono" }
+  ),
+  T(
+    "apricot-hills", "Apricot Hills", "pastel",
+    "Layered apricot hills and book type for travel journals.",
+    { bg: "#FFF2D5", bg2: "#F9BC97", fg: "#161821", fgMuted: "#413C48", accent: "#D05839", onAccent: "#FFFFFF", frameColor: "#171921", decor: "#FFF1BC" },
+    ["terraces", "grain"],
+    { composition: "editorial", deviceScale: 0.88, tilt: -4 },
+    { headline: "Playfair Display", body: "Inter", accent: "Space Grotesk" }
+  ),
+  T(
+    "volt-sprint", "Volt Sprint", "bold",
+    "Acid yellow racing stripes for sport and training.",
+    { bg: "#DFFF32", bg2: "#AEF340", fg: "#161821", fgMuted: "#413C48", accent: "#165332", onAccent: "#FFFFFF", frameColor: "#171921", decor: "#FFFFFF" },
+    ["race-stripes", "grid-dots"],
+    { composition: "hero", deviceScale: 0.98, tilt: 8 },
+    { headline: "Archivo Black", body: "Inter", accent: "JetBrains Mono" }, "upper"
+  ),
+  T(
+    "lunar-club", "Lunar Club", "neon",
+    "Violet orbital rings for music and nightlife.",
+    { bg: "#241449", bg2: "#09081B", fg: "#FFFAEF", fgMuted: "#E4DFEA", accent: "#E675FF", onAccent: "#101219", frameColor: "#171921", decor: "#945AFF" },
+    ["eclipse", "stars"],
+    { composition: "split", deviceScale: 0.88, tilt: -6 },
+    { headline: "Poppins", body: "Inter", accent: "JetBrains Mono" }
+  ),
+  T(
+    "field-notes", "Field Notes", "editorial",
+    "Evergreen ink and fine contours for maps and hiking.",
+    { bg: "#EEF1D9", bg2: "#C3D8B7", fg: "#161821", fgMuted: "#413C48", accent: "#28694A", onAccent: "#FFFFFF", frameColor: "#171921", decor: "#558842" },
+    ["tidal-lines", "corner-mark"],
+    { composition: "editorial", deviceScale: 0.88, tilt: 0 },
+    { headline: "Playfair Display", body: "Inter", accent: "Space Grotesk" }
+  ),
+  T(
+    "cherry-cola", "Cherry Cola", "retro",
+    "Cream lettering over cherry red bands for food and drink.",
+    { bg: "#970E32", bg2: "#540E22", fg: "#FFFAEF", fgMuted: "#E4DFEA", accent: "#FFBB73", onAccent: "#101219", frameColor: "#171921", decor: "#FFDE91" },
+    ["race-stripes", "grain"],
+    { composition: "hero", deviceScale: 0.98, tilt: -8 },
+    { headline: "Archivo Black", body: "Inter", accent: "JetBrains Mono" }, "upper"
+  ),
+  T(
+    "polar-glass", "Polar Glass", "minimal",
+    "Icy concentric circles for focused productivity tools.",
+    { bg: "#FAFCFF", bg2: "#DAECFF", fg: "#161821", fgMuted: "#413C48", accent: "#448EDD", onAccent: "#FFFFFF", frameColor: "#171921", decor: "#6FBCEE" },
+    ["eclipse"],
+    { composition: "minimal", deviceScale: 0.88, tilt: 0 },
+    { headline: "Inter", body: "Inter", accent: "JetBrains Mono" }
+  ),
+  T(
+    "blue-hour", "Blue Hour", "gradient",
+    "Distant blue ridges under a twilight sky for sleep apps.",
+    { bg: "#302C75", bg2: "#101641", fg: "#FFFAEF", fgMuted: "#E4DFEA", accent: "#67B9FF", onAccent: "#101219", frameColor: "#171921", decor: "#5353DD" },
+    ["terraces", "stars"],
+    { composition: "overlay", deviceScale: 0.88, tilt: 0 },
+    { headline: "Space Grotesk", body: "Inter", accent: "JetBrains Mono" }
+  ),
+  T(
+    "saffron-sun", "Saffron Sun", "retro",
+    "A burnt orange sun on mustard paper for vintage cameras.",
+    { bg: "#FFE599", bg2: "#FFA74A", fg: "#161821", fgMuted: "#413C48", accent: "#BD341A", onAccent: "#FFFFFF", frameColor: "#171921", decor: "#EA7437" },
+    ["eclipse", "grain"],
+    { composition: "split", deviceScale: 0.88, tilt: 5 },
+    { headline: "Archivo Black", body: "Inter", accent: "JetBrains Mono" }, "upper"
+  ),
+  T(
+    "rosewater", "Rosewater", "pastel",
+    "Fine berry waves on blush for beauty and self-care.",
+    { bg: "#FFF0FA", bg2: "#F7CAD9", fg: "#161821", fgMuted: "#413C48", accent: "#AF2763", onAccent: "#FFFFFF", frameColor: "#171921", decor: "#E37A99" },
+    ["tidal-lines"],
+    { composition: "minimal", deviceScale: 0.88, tilt: -3 },
+    { headline: "Poppins", body: "Inter", accent: "JetBrains Mono" }
+  ),
+  T(
+    "pit-lane", "Pit Lane", "dark",
+    "Signal orange on asphalt for mobility and motorsport.",
+    { bg: "#181B21", bg2: "#06080A", fg: "#FFFAEF", fgMuted: "#E4DFEA", accent: "#FF621D", onAccent: "#101219", frameColor: "#171921", decor: "#505660" },
+    ["race-stripes", "crosshair"],
+    { composition: "hero", deviceScale: 0.98, tilt: 7 },
+    { headline: "Archivo Black", body: "Inter", accent: "JetBrains Mono" }, "upper"
+  ),
+  T(
+    "lagoon", "Lagoon", "playful",
+    "Turquoise cut-paper waves for family and learning apps.",
+    { bg: "#CCFFF3", bg2: "#64DBDA", fg: "#161821", fgMuted: "#413C48", accent: "#008DA4", onAccent: "#FFFFFF", frameColor: "#171921", decor: "#FFFDC7" },
+    ["terraces", "bubbles"],
+    { composition: "split", deviceScale: 0.88, tilt: -5 },
+    { headline: "Poppins", body: "Inter", accent: "JetBrains Mono" }
+  ),
+  T(
+    "meridian", "Meridian", "corporate",
+    "Precise blue contours for finance and infrastructure.",
+    { bg: "#082664", bg2: "#031637", fg: "#FFFAEF", fgMuted: "#E4DFEA", accent: "#63D8FF", onAccent: "#101219", frameColor: "#171921", decor: "#2364BA" },
+    ["tidal-lines", "grid-fine"],
+    { composition: "split", deviceScale: 0.88, tilt: 0 },
+    { headline: "Inter", body: "Inter", accent: "JetBrains Mono" }
+  ),
+  T(
+    "mulberry-press", "Mulberry Press", "editorial",
+    "Wine and copper with a sweeping horizon for culture and books.",
+    { bg: "#410F32", bg2: "#220C24", fg: "#FFFAEF", fgMuted: "#E4DFEA", accent: "#FFA078", onAccent: "#101219", frameColor: "#171921", decor: "#A53870" },
+    ["terraces", "grain"],
+    { composition: "editorial", deviceScale: 0.88, tilt: 0 },
+    { headline: "Playfair Display", body: "Inter", accent: "Space Grotesk" }
+  ),
+  T(
+    "laser-lime", "Laser Lime", "neon",
+    "Radiant green rings for gaming and developer tools.",
+    { bg: "#06281F", bg2: "#030B0D", fg: "#FFFAEF", fgMuted: "#E4DFEA", accent: "#95FF3B", onAccent: "#101219", frameColor: "#171921", decor: "#389A44" },
+    ["eclipse", "scanlines"],
+    { composition: "overlay", deviceScale: 0.88, tilt: -4 },
+    { headline: "JetBrains Mono", body: "Inter", accent: "JetBrains Mono" }
+  ),
+  T(
+    "rocket-pop", "Rocket Pop", "bold",
+    "Hot pink speed stripes for creators and social apps.",
+    { bg: "#FFB9CA", bg2: "#FF83AD", fg: "#161821", fgMuted: "#413C48", accent: "#D60455", onAccent: "#FFFFFF", frameColor: "#171921", decor: "#FF6688" },
+    ["race-stripes", "grid-dots"],
+    { composition: "hero", deviceScale: 0.98, tilt: -7 },
+    { headline: "Archivo Black", body: "Inter", accent: "JetBrains Mono" }, "upper"
+  )
+];
+
 export const ADDITIONAL_THEMES: Theme[] = [
   T("ink-ochre", "Ink & Ochre", "editorial", "Warm ochre rules on midnight ink, with large editorial serif type.",
     { bg: "#1D1B20", bg2: "#332A28", fg: "#FFEFDA", fgMuted: "#D6BB9F", accent: "#E8A74F", onAccent: "#251909", frameColor: "#302521" },
@@ -600,7 +731,7 @@ export const THEMES: Theme[] = [
   sunset, ocean, candyPop, mint, peachy, lavender, tropical, ember,
   magazine, editorialDark, riso, vintageTravel, swissPoster, bento, bigType,
   corporateBlue, softClay, toybox, gridTech, craft, duotone, matcha, royal, aurora, desert,
-  ...ADDITIONAL_THEMES
+  ...ADDITIONAL_THEMES, ...STUDIO_THEMES
 ].map((t): Theme => {
   const kind = MESH_BG.has(t.id) ? "mesh" : SOLID_BG.has(t.id) ? "solid" : t.background.kind;
   return {
